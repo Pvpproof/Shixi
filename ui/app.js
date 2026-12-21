@@ -204,7 +204,7 @@ function nav(){
     ${btn('next','后一天 · →','next',date===lastDate?'disabled':'',15)}</div>`;
 }
 function viewButtons(compact=false){
-  return `${btn('mode',compact?'展开窗口':'迷你窗口',compact?'expand':'mini','',19)}
+  return `${kit.updateBadge?.()||''}${btn('mode',compact?'展开窗口':'迷你窗口',compact?'expand':'mini','',19)}
     ${btn('settings','设置','settings','',18)}`;
 }
 function undoTools(){
@@ -1955,9 +1955,65 @@ window.addEventListener('shixi:reload',reload);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) tick()});
 window.addEventListener('focus',tick);
 window.addEventListener('shixi:visible',e=>{if(e.detail)tick()});
-async function start(){
+function showStartupError(error,loaded){
+  let title='未能连接到时汐',note='请稍候再试。读取本机日程无需联网。',label='重新连接';
+  if(loaded){
+    title='日程已读取，暂时无法显示';
+    note='请重试，已保存的日程不会被改动。';
+    label='重新显示';
+  }else if(error?.name==='StoreError'){
+    title='暂时无法读取本机日程';
+    note='请稍候再试。原有日程未被覆盖，请保留数据文件。';
+    if(error.message.includes('日程库损坏')){
+      title='日程文件可能已损坏';
+      note='请保留原文件和备份，不要删除或替换。重新读取不会改动数据。';
+    }else if(error.message.includes('日程库正忙')){
+      note='日程文件正忙，请稍候再试。原有日程未被覆盖。';
+    }
+    label='重新读取';
+  }else if(error?.name==='SyntaxError'){
+    title='收到的日程数据不完整';
+    note='已停止载入。原有日程未被覆盖，请保留数据文件。';
+    label='重新读取';
+  }
+  let dialog=$('sx-recovery');
+  if(!dialog){
+    dialog=document.createElement('dialog');
+    dialog.id='sx-recovery';
+    dialog.setAttribute('role','alertdialog');
+    dialog.setAttribute('aria-labelledby','sx-recovery-title');
+    dialog.setAttribute('aria-describedby','sx-recovery-note');
+    dialog.innerHTML=`<div class="sx-recovery-body">
+      <i aria-hidden="true">${icon('calendar',25,1.6)}</i>
+      <section aria-live="polite"><h2 id="sx-recovery-title"></h2><p id="sx-recovery-note"></p></section>
+      <button type="button" class="action" autofocus></button>
+      <p class="sx-recovery-tip">仍打不开？请关闭窗口。若时汐留在系统托盘，点任务栏右下角的 ∧，右键时汐图标选「退出」。再从「开始」菜单打开时汐。</p>
+    </div>`;
+    dialog.oncancel=e=>e.preventDefault();
+    document.body.append(dialog);
+  }
+  $('sx-recovery-title').textContent=title;
+  $('sx-recovery-note').textContent=note;
+  const button=dialog.querySelector('button');
+  button.textContent=label;
+  button.disabled=false;
+  button.onclick=()=>{
+    if(ready||button.disabled||!dialog.open||saving||kit.open||$('modal').open||window.shixiHasSubDraft?.())return;
+    button.disabled=true;
+    button.textContent='正在重试…';
+    start(true);
+  };
+  if(!dialog.open)dialog.showModal();
+  button.focus({preventScroll:true});
+}
+async function start(retry=false){
+  let loaded=false;
   try{
-    await kit.ready;
+    await (retry?kit.retryInit():kit.ready);
+    loaded=true;
+    if(retry){
+      clockDate=new Date();today=date=dayKey(clockDate);now=minutes(clockDate);
+    }
     zoom=clamp(.6,2.5,kit.view.zoom/100);
     overview=kit.view.overview;
     sideDay=kit.view.sideDay;
@@ -1965,13 +2021,14 @@ async function start(){
     lastSplit=sideSplit||42;
     mode=miniView();top=todayAnchor();
     ready=true;paint(true);
+    const dialog=$('sx-recovery');
+    if(dialog){dialog.close();dialog.remove();}
     document.documentElement.dataset.ready='true';
     setInterval(tick,1000);
   }catch(err){
     ready=false;
-    console.error('Unable to load the local schedule',err?.name);
     document.documentElement.dataset.ready='false';
-    if($('snack')) toast('未能载入本地日程，请关闭后重试');
+    showStartupError(err,loaded);
   }
 }
 start();

@@ -84,7 +84,7 @@ namespace Shixi {
         private static bool ValidScene(string value){
             return value=="auto"||value=="dawn"||value=="day"||value=="dusk"||value=="night";
         }
-        public Preferences(){SideDay=true;Motion=true;}
+        public Preferences(){SideDay=true;Motion=true;AutoUpdate=true;}
         internal static bool ValidSideSplit(int value){return value==0||(value>=20&&value<=80);}
         public int[] WideBounds {get;set;}
         public int[] SlimBounds {get;set;}
@@ -92,6 +92,8 @@ namespace Shixi {
         // An empty string is a saved opt-out. Only a missing/null value inherits the default.
         internal const string OfficialFeed="https://www.psylovecl.com/shixi/";
         public string Feed {get;set;}
+        public bool AutoUpdate {get;set;}
+        public string LastAutoUpdateDay {get;set;}
         private static string FileName { get{return Path.Combine(Program.Home,"preferences.json");} }
         internal bool ReadFailed {get;private set;}
         internal const string ReadWarning="无法读取 preferences.json，已保留原文件。本次使用默认设置，设置修改不会保存。请检查文件后重新打开时汐。";
@@ -105,6 +107,8 @@ namespace Shixi {
                     if(fields.TryGetValue("Scene",out value)&&!(value is string))fields.Remove("Scene");
                     if(fields.TryGetValue("Motion",out value)&&!(value is bool))fields.Remove("Motion");
                     if(fields.TryGetValue("PauseSeconds",out value)&&!(value is int))fields.Remove("PauseSeconds");
+                    // A malformed saved opt-out must not turn on a background request.
+                    if(fields.TryGetValue("AutoUpdate",out value)&&!(value is bool))fields["AutoUpdate"]=false;
                     var loaded=Program.Json.ConvertToType<Preferences>(fields);
                     if(loaded.Feed==null)loaded.Feed=initialFeed;
                     return loaded;
@@ -114,17 +118,18 @@ namespace Shixi {
             catch(Exception){} // Keep the schedule accessible even if settings are locked or unreadable.
             return new Preferences{ReadFailed=true};
         }
-        internal void SaveOptions(string feed,bool pin,bool tray,string background=null,bool? motion=null,int? pause=null){
+        internal void SaveOptions(string feed,bool pin,bool tray,string background=null,bool? motion=null,int? pause=null,bool? autoUpdate=null){
             if(background!=null&&!ValidScene(background))throw new ArgumentException("无效的时间背景。");
             string oldFeed=Feed,oldScene=Scene;
-            bool oldPin=Pin,oldTray=Tray,oldMotion=Motion;
+            bool oldPin=Pin,oldTray=Tray,oldMotion=Motion,oldAuto=AutoUpdate;
             int oldPause=PauseSeconds;
             Feed=feed;Pin=pin;Tray=tray;
             if(background!=null)Scene=background;
             if(motion.HasValue)Motion=motion.Value;
             if(pause.HasValue)PauseSeconds=pause.Value;
+            if(autoUpdate.HasValue)AutoUpdate=autoUpdate.Value;
             try{Save();}
-            catch{Feed=oldFeed;Pin=oldPin;Tray=oldTray;Scene=oldScene;Motion=oldMotion;PauseSeconds=oldPause;throw;}
+            catch{Feed=oldFeed;Pin=oldPin;Tray=oldTray;Scene=oldScene;Motion=oldMotion;PauseSeconds=oldPause;AutoUpdate=oldAuto;throw;}
         }
         public void Save(){
             if(ReadFailed)throw new InvalidOperationException(ReadWarning);

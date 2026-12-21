@@ -88,7 +88,8 @@ Invoke-ShixiCompiler /target:exe /out:build\Icon.exe /reference:System.Drawing.d
 if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed' }
 $shared = @('/win32manifest:native\windows.manifest','/win32icon:build\Shixi.ico','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','build\Version.g.cs')
 . .\tools\BundleSpeech.ps1
-$app = $shared + @('/resource:native\public.xml,public.xml','tools\VoicePacket.cs')
+$launchers = @('/r:Microsoft.CSharp.dll','installer\LauncherLinks.cs')
+$app = $shared + $launchers + @('/resource:native\public.xml,public.xml','tools\VoicePacket.cs')
 foreach ($ui in 'app.js','interpret.js','planner.js','scenery.js','bridge.js','options.css','index.html','style.css','recall.js','recall.css',
                 'scenery.css','passage.js','passage.css','lake-dawn.webp','lake-day.webp','lake-dusk.webp','lake-night.webp') {
     $app += "/resource:ui\$ui,$ui"
@@ -120,7 +121,7 @@ if ($Test) {
     Invoke-ShixiTest 'build\UpdateTests.exe'
     Invoke-ShixiCompiler /target:exe /r:System.Web.Extensions.dll /out:build\RepairSourceTests.exe native\Updates.cs installer\RepairSource.cs tests\RepairSourceTests.cs
     Invoke-ShixiTest 'build\RepairSourceTests.exe'
-    Invoke-ShixiCompiler /target:exe /define:INSTALL_TEST /main:Shixi.Setup.ShortcutTests /r:System.IO.Compression.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:build\ShortcutTests.exe installer\Setup.cs tests\ShortcutTests.cs
+    Invoke-ShixiCompiler /target:exe /out:build\ShortcutTests.exe @launchers tests\ShortcutTests.cs
     Invoke-ShixiTest 'build\ShortcutTests.exe'
     Write-Host "[test] Signed release transport with offline fixtures"
     & .\tests\SendUpdateTests.ps1
@@ -142,7 +143,7 @@ if (-not $AppOnly) {
     Write-Host "[build] Packaging installer and ZIP"
     $appZip = Join-Path $PSScriptRoot "dist\Shixi-$version-windows-x64.zip"
     Copy-Item -LiteralPath docs\VoiceNotices.txt -Destination $payload -Force
-    Invoke-ShixiCompiler /target:winexe /define:REMOVE_ONLY /r:Microsoft.CSharp.dll /r:System.IO.Compression.dll /out:build\app\Shixi.Remove.exe @shared native\WindowChrome.cs installer\Setup.cs
+    Invoke-ShixiCompiler /target:winexe /define:REMOVE_ONLY /r:System.IO.Compression.dll /out:build\app\Shixi.Remove.exe @shared @launchers native\WindowChrome.cs installer\Setup.cs
     $wanted = @('Shixi.exe','Shixi.exe.config','WebView2Loader.dll','LICENSE.txt')+$dlls+$voiceFiles+@('VoiceNotices.txt','Shixi.Remove.exe')
     $package = [IO.Compression.ZipFile]::Open($appZip+'.new',[IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -151,9 +152,9 @@ if (-not $AppOnly) {
         }
     } finally { $package.Dispose() }
     Move-Item -LiteralPath ($appZip+'.new') -Destination $appZip -Force
-    Invoke-ShixiCompiler /target:winexe '/r:System.IO.Compression.dll' '/r:Microsoft.CSharp.dll' "/resource:$appZip,package.zip" "/out:dist\ShixiSetup-$version.exe" @shared native\WindowChrome.cs installer\Setup.cs
+    Invoke-ShixiCompiler /target:winexe '/r:System.IO.Compression.dll' "/resource:$appZip,package.zip" "/out:dist\ShixiSetup-$version.exe" @shared @launchers native\WindowChrome.cs installer\Setup.cs
     if ($Test) {
-        Invoke-ShixiCompiler /define:INSTALL_TEST /target:exe /r:System.IO.Compression.dll "/resource:$appZip,package.zip" /out:build\InstallTests.exe @shared native\WindowChrome.cs installer\Setup.cs
+        Invoke-ShixiCompiler /define:INSTALL_TEST /target:exe /r:System.IO.Compression.dll "/resource:$appZip,package.zip" /out:build\InstallTests.exe @shared @launchers native\WindowChrome.cs installer\Setup.cs
         Invoke-ShixiTest 'build\InstallTests.exe'
     }
     Write-Host "Installer and ZIP created under dist."

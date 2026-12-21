@@ -48,9 +48,14 @@ namespace Shixi.Setup {
             Require(last==100,"Incomplete progress.");
         }
         static InstallOffer Launch(string marker,params string[] args){
+            return LaunchDesktop(marker,"1",args);
+        }
+        static InstallOffer LaunchDesktop(string marker,string choice,params string[] args){
             Environment.SetEnvironmentVariable(InstallOffer.Marker,marker);
+            Environment.SetEnvironmentVariable(InstallOffer.DesktopMarker,choice);
             try{return new InstallOffer(args);}
-            finally{Require(Environment.GetEnvironmentVariable(InstallOffer.Marker)==null,"Launcher marker leaked.");}
+            finally{Require(Environment.GetEnvironmentVariable(InstallOffer.Marker)==null&&
+                    Environment.GetEnvironmentVariable(InstallOffer.DesktopMarker)==null,"Launcher marker leaked.");}
         }
 
         static InstallOffer CheckFreshOffer(ComponentPlan.Index index){
@@ -64,8 +69,14 @@ namespace Shixi.Setup {
                 "Missing or wrong marker bypassed the install button.");
             Fails<ArgumentException>(()=>Launch("1",confirmed,"https://example.invalid/"));
             Fails<ArgumentException>(()=>Launch("1","/setup-confirmed=1"));
+            Require(manual.CreateDesktop&&!manual.AlreadyInstalled,"Fresh install must offer a desktop shortcut by default.");
+            Require(!LaunchDesktop("1",null,confirmed).AutoStart&&!LaunchDesktop("1","yes",confirmed).AutoStart,
+                "Missing or invalid desktop selection must not skip confirmation.");
+            var without=LaunchDesktop("1","0",confirmed);
+            Require(without.AutoStart&&!without.CreateDesktop,"Native desktop opt-out not honored.");
+            Require(LaunchDesktop(null,"0",confirmed).CreateDesktop,"Stray environment variable changed selection.");
             var first=Launch("1",confirmed);
-            Require(first.AutoStart&&!first.Update&&first.Source==manual.Source&&first.Detail==manual.Detail,
+            Require(first.AutoStart&&first.CreateDesktop&&!first.Update&&first.Source==manual.Source&&first.Detail==manual.Detail,
                 "Preconfirmed setup did not use the same fresh install offer.");
             Require(!new InstallOffer(new[]{confirmed}).AutoStart,"Consumed a preconfirmation twice.");
             Fails<OperationCanceledException>(()=>Install(delegate{}));
@@ -125,7 +136,7 @@ namespace Shixi.Setup {
                 ComponentPlan.TestFetch=delegate{throw new Exception("Unexpected repair request.");};
                 Seed(old,RemoveName);
                 var partial=Launch("1","/setup-confirmed");
-                Require(partial.Update&&!partial.AutoStart&&partial.Source==null,"Missing app EXE converted an update to a fresh install.");
+                Require(partial.Update&&!partial.AutoStart&&!partial.AlreadyInstalled&&partial.Source==null,"Missing app EXE converted an update to a fresh install.");
                 foreach(string name in Files)Seed(old,name);
                 var update=Launch("1","/setup-confirmed");
                 Require(update.Update&&!update.AutoStart&&update.Source==null,"Preconfirmed update started automatically.");
@@ -134,6 +145,7 @@ namespace Shixi.Setup {
                 string database=Path.Combine(Fixture,"planner.sqlite3"),prefs=Path.Combine(Fixture,"preferences.json"),other=Path.Combine(Root,"keep.txt");
                 File.WriteAllText(database,"private");File.WriteAllText(prefs,"prefs");File.WriteAllText(other,"other");
                 var oldVersion=AssemblyName.GetAssemblyName(MainFile).Version;
+                Require(update.AlreadyInstalled==(oldVersion==BuildVersion),"Incorrect open/upgrade choice for the installed version.");
                 var previous=Files.ToDictionary(name=>name,name=>FileDigest(Path.Combine(Root,name)));
                 Action preserved=()=>{
                     foreach(var pair in previous)
@@ -152,6 +164,7 @@ namespace Shixi.Setup {
                 // Holding the model read-only prevents any replace or write during upgrade.
                 using(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read))ProgressInstall(null,update);
                 Require(File.GetLastWriteTimeUtc(path)==stamp,"Unchanged model was rewritten.");
+                Require(Launch(null).AlreadyInstalled,"Same version should offer Open and Repair, not another update.");
                 Compare(target);
                 Console.WriteLine("PASS incremental {0} -> {1}, same 14 files as offline ZIP, no network, unchanged model, cancellation and rollback",
                     oldVersion.ToString(3),BuildVersion.ToString(3));

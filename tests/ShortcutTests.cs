@@ -3,8 +3,8 @@ using System.IO;
 using System.Runtime.InteropServices;
 
 namespace Shixi.Setup {
-    // Only UTF-8 text fixtures under the test binary. INSTALL_TEST excludes all
-    // shell and registry operations, and this entry point never invokes Installer.
+    // Both text fixtures and real Windows shortcuts stay under the test binary.
+    // Never use the actual desktop, Start menu, uninstall key or installed app.
     static class ShortcutTests {
         const string App=@"C:\Fixture\Programs\Shixi\Shixi.exe";
         const string Other=@"C:\Elsewhere\Shixi.exe";
@@ -27,7 +27,7 @@ namespace Shixi.Setup {
         static void Unexpected(){throw new Exception("Unexpected registration.");}
 
         static void Exercise(string folder){
-            var links=new StartMenuLinks(folder,App,Read);
+            var links=new LauncherLinks(folder,App,Read);
             string old=Path.Combine(folder,"时隙.lnk"),current=Path.Combine(folder,"时汐.lnk");
             string alternate=Path.Combine(folder,"时汐 (Shixi).lnk");
             links.Install(Write,delegate{});
@@ -95,13 +95,124 @@ namespace Shixi.Setup {
             Require(Directory.GetFiles(folder).Length==0,"Leftover launchers or staging files.");
         }
 
+        static void DesktopDefaults(string folder){
+            Require(LauncherLinks.DefaultDesktop(false,false,false),"First install should offer a desktop link.");
+            Require(LauncherLinks.DefaultDesktop(true,false,false),"First upgrade from an older installer.");
+            Require(!LauncherLinks.DefaultDesktop(true,true,false),"Respect a previously declined desktop link.");
+            Require(LauncherLinks.DefaultDesktop(true,true,true),"Keep an existing desktop link selected.");
+
+            string target=Path.Combine(folder,"Shixi.exe"),marker=Path.Combine(folder,"Uninstall.exe");
+            // These inert files are never launched. A portable copy lacks the installer marker.
+            File.WriteAllText(target,"fixture");
+            Require(!LauncherLinks.CanRestore(target,folder),"Portable app offered installer repair.");
+            File.WriteAllText(marker,"marker");
+            Require(LauncherLinks.CanRestore(target,folder)&&LauncherLinks.CanRestore(target.ToUpperInvariant(),folder),
+                "Installed app cannot restore its shortcut.");
+            Require(!LauncherLinks.CanRestore(target,null)&&!LauncherLinks.CanRestore(target,"")&&
+                !LauncherLinks.CanRestore(Path.Combine(folder,"ShixiPreview.exe"),folder)&&
+                !LauncherLinks.CanRestore(Path.Combine(folder,"other","Shixi.exe"),folder),"Unrelated app can restore.");
+            File.Delete(marker);
+            Require(!LauncherLinks.CanRestore(target,folder),"Stale install marker.");
+        }
+
+        // Inspect the saved link independently of LauncherLinks. Only edit the
+        // fixture when testing custom arguments, never invoke a shortcut.
+        static void InspectLink(string path,string target,bool customize=false){
+            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+            try{
+                dynamic link=shell.CreateShortcut(path);
+                try{
+                    Require(String.Equals((string)link.TargetPath,target,StringComparison.OrdinalIgnoreCase)&&
+                        String.Equals((string)link.WorkingDirectory,Path.GetDirectoryName(target),StringComparison.OrdinalIgnoreCase)&&
+                        String.IsNullOrEmpty((string)link.Arguments),"Unexpected desktop target or working directory.");
+                    string icon=(string)link.IconLocation;
+                    int comma=icon.LastIndexOf(',');
+                    Require(comma>0&&String.Equals(icon.Substring(0,comma),target,StringComparison.OrdinalIgnoreCase)&&
+                        icon.Substring(comma+1).Trim()=="0","Shortcut uses an unexpected icon.");
+                    if(customize){link.Arguments="--custom";link.Save();}
+                }finally{Marshal.FinalReleaseComObject((object)link);}
+            }finally{Marshal.FinalReleaseComObject((object)shell);}
+        }
+        static string Snapshot(string path){return Convert.ToBase64String(File.ReadAllBytes(path));}
+
+        static void ExerciseShell(string folder){
+            string target=Path.Combine(folder,"Shixi.exe"),current=Path.Combine(folder,"时汐.lnk");
+            string legacy=Path.Combine(folder,"时隙.lnk"),alternate=Path.Combine(folder,"时汐 (Shixi).lnk");
+            var links=LauncherLinks.Shell(folder,target,"桌面");
+            Require(!links.HasShortcut&&links.Install(delegate{})=="时汐"&&links.HasShortcut,"Desktop install.");
+            InspectLink(current,target);
+            string first=Snapshot(current);
+            Require(links.Install(delegate{})=="时汐"&&Directory.GetFiles(folder,"*.lnk").Length==1&&
+                Snapshot(current)==first,"Recreated a desktop link.");
+            File.Delete(current);
+            Require(!links.HasShortcut&&!LauncherLinks.DefaultDesktop(true,true,links.HasShortcut),
+                "Update would recreate a manually deleted link.");
+            links.Install(delegate{}); // User explicitly restores the link.
+            File.Move(current,legacy);
+            Require(links.HasShortcut,"Old desktop name was not recognized.");
+            Reject(()=>links.Install(Fail));
+            Require(File.Exists(legacy)&&!File.Exists(current),"Desktop rollback.");
+            links.Install(delegate{});
+            Require(!File.Exists(legacy)&&links.HasShortcut,"Desktop migration.");
+
+            InspectLink(current,target,true);
+            File.Copy(current,legacy);
+            string custom=Snapshot(current);
+            Require(!links.HasShortcut,"Custom arguments treated as an owned launcher.");
+            Require(links.Install(delegate{})=="时汐 (Shixi)"&&links.HasShortcut,"Desktop fallback.");
+            Require(links.Install(delegate{})=="时汐 (Shixi)"&&Directory.GetFiles(folder,"*.lnk").Length==3,
+                "Repeated fallback created another link.");
+            links.Remove();
+            Require(!links.HasShortcut&&!File.Exists(alternate)&&Snapshot(current)==custom&&Snapshot(legacy)==custom,
+                "Removed or changed a link with arguments.");
+            File.Delete(current);
+            File.Delete(legacy);
+
+            string other=Path.Combine(folder,"Other.exe");
+            File.WriteAllText(other,"other fixture");
+            var unrelated=LauncherLinks.Shell(folder,other,"桌面");
+            unrelated.Install(delegate{});
+            string original=Snapshot(current);
+            Require(!links.HasShortcut&&links.Install(delegate{})=="时汐 (Shixi)","Same name, different target.");
+            links.Remove();
+            Require(unrelated.HasShortcut&&Snapshot(current)==original&&!File.Exists(alternate),"Foreign link lost.");
+            using(File.Open(current,FileMode.Open,FileAccess.Read,FileShare.None)){
+                Require(links.Install(delegate{})=="时汐 (Shixi)","Locked foreign link blocked fallback.");
+                links.Remove();
+            }
+            Require(Snapshot(current)==original&&!File.Exists(alternate),"Locked foreign shortcut lost.");
+            unrelated.Remove();
+
+            File.WriteAllText(current,"ordinary file");
+            Require(!links.HasShortcut&&links.Install(delegate{})=="时汐 (Shixi)","Invalid link blocked fallback.");
+            links.Remove();
+            Require(File.ReadAllText(current)=="ordinary file"&&!File.Exists(alternate),"Clobbered ordinary file.");
+            File.Delete(current);
+            links.Install(delegate{});
+            first=Snapshot(current);
+            using(File.Open(current,FileMode.Open,FileAccess.Read,FileShare.None)){
+                links.Remove();
+                Require(File.Exists(current),"Removed a locked launcher.");
+            }
+            Require(links.HasShortcut&&Snapshot(current)==first,"Locked link changed.");
+            links.Remove();
+            Require(Directory.GetFiles(folder,"*.lnk").Length==0&&File.ReadAllText(target)=="fixture"&&
+                File.ReadAllText(other)=="other fixture","Cleanup modified a target or left a link.");
+        }
+
+        [STAThread]
         static int Main(){
             string folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"links-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             try{
                 Exercise(folder);
-                Console.WriteLine("PASS isolated launcher creation, rename, collisions, rollback and uninstall");
+                DesktopDefaults(folder);
+                ExerciseShell(folder);
+                Console.WriteLine("PASS isolated menu and desktop defaults, restore, real .lnk, collisions, rollback and uninstall");
                 return 0;
+            }catch(Exception e){
+                Console.Error.WriteLine("FAIL shortcut tests: "+e.GetType().Name+" "+e.Message);
+                return 1;
             }finally{
                 foreach(string file in Directory.GetFiles(folder))File.Delete(file);
                 Directory.Delete(folder,false);

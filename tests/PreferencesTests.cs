@@ -1,12 +1,91 @@
 // Exercise the real preferences class in a unique directory under build/.
 using System;
 using System.IO;
+using System.Threading;
 using Shixi;
 
 internal static class PreferencesTests {
  static int passed;
  static void Check(bool ok,string why){if(!ok)throw new Exception(why);passed++;}
  static void Reject(Action action){try{action();}catch(IOException){passed++;return;}catch(InvalidOperationException){passed++;return;}throw new Exception("expected failure");}
+ static void AutomaticChecks(string path){
+   const string official=Preferences.OfficialFeed,custom="https://example.invalid/shixi/";
+   var day=new DateTime(2026,12,31,23,59,58,DateTimeKind.Local);
+   Func<DateTime> now=()=>day;
+   int requests=0;
+   bool reserved=false,fail=false;
+   Func<UpdateOffer> probe=delegate{
+     requests++;
+     reserved=Preferences.Read().LastAutoUpdateDay==day.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+     if(fail)throw new IOException("simulated network error");
+     return new UpdateOffer("0.2.8","test",10,"test");
+   };
+   Func<Preferences,AutomaticUpdates> session=p=>new AutomaticUpdates(p,"synthetic",probe,now);
+   File.WriteAllText(path,"{\"Feed\":null,\"Tray\":true}");
+   var prefs=Preferences.Read();
+   Check(prefs.AutoUpdate&&prefs.Feed==official&&prefs.Tray,"upgrade defaults");
+   Check(new AutomaticUpdates(prefs,"",probe,now).CheckAsync().Result==null&&requests==0,"no key");
+   Check(requests==0&&Preferences.Read().LastAutoUpdateDay==null,"unsupported checks do not reserve a day");
+   foreach(string feed in new[]{custom,official+"other/",""}){
+     prefs.SaveOptions(feed,true,true);
+     Check(session(Preferences.Read()).CheckAsync().Result==null&&requests==0,"only exact official source");
+   }
+   prefs.SaveOptions(official,true,true,autoUpdate:false);
+   prefs.SaveOptions(official,false,true,"day",false,10);
+   prefs=Preferences.Read();
+   Check(!prefs.AutoUpdate&&session(prefs).CheckAsync().Result==null&&requests==0,"persisted opt-out");
+   Directory.CreateDirectory(path+".new");
+   Reject(()=>prefs.SaveOptions(custom,true,false,autoUpdate:true));
+   Check(!prefs.AutoUpdate&&prefs.Feed==official&&prefs.Tray&&!prefs.Pin,"failed options rollback");
+   Directory.Delete(path+".new");
+   prefs.SaveOptions(official,false,true,autoUpdate:true);
+   var auto=session(prefs);
+#if PREVIEW || SMOKE
+   Check(!auto.Enabled&&auto.CheckAsync().Result==null&&requests==0,"no automatic requests in non-production builds");
+#else
+   Check(auto.Enabled&&auto.CheckAsync().Result=="0.2.8"&&requests==1&&reserved,"reserve before requesting");
+   Check(auto.CheckAsync().Result==null&&session(Preferences.Read()).CheckAsync().Result==null&&requests==1,"same day, restart");
+   day=day.AddSeconds(5);fail=true;reserved=false;
+   Check(auto.CheckAsync().Result==null&&requests==2&&reserved,"local midnight and silent failure");
+   Check(session(Preferences.Read()).CheckAsync().Result==null&&requests==2,"no retry on restart after failure");
+   day=day.AddDays(1);fail=false;
+   Directory.CreateDirectory(path+".new");
+   Check(auto.CheckAsync().Result==null&&requests==2&&prefs.LastAutoUpdateDay=="2027-01-01","no request on reservation failure");
+   Directory.Delete(path+".new");
+   auto=session(Preferences.Read());
+   auto.DeferToday();
+   Check(auto.CheckAsync().Result==null&&requests==2,"manual check or preference change takes priority");
+   Check(session(Preferences.Read()).CheckAsync().Result=="0.2.8"&&requests==3,"restoring the official source defers until next launch");
+   day=day.AddDays(1);
+   Check(auto.CheckAsync().Result=="0.2.8"&&requests==4,"resume next day");
+   foreach(string action in new[]{"defer","reload","midnight","disable"}){
+     day=day.AddDays(1);
+     prefs=Preferences.Read();
+     using(var entered=new ManualResetEventSlim())
+     using(var resume=new ManualResetEventSlim()){
+       auto=new AutomaticUpdates(prefs,"synthetic",delegate{
+         entered.Set();
+         if(!resume.Wait(5000))throw new TimeoutException();
+         return new UpdateOffer("0.2.8","",10,"test");
+       },now);
+       var running=auto.CheckAsync();
+       Check(entered.Wait(3000)&&!running.IsCompleted,"probe must not block the caller");
+       Check(auto.CheckAsync().Result==null,"no second automatic request during a check");
+       if(action=="defer")auto.DeferToday();
+       if(action=="reload")auto.Invalidate();
+       if(action=="midnight")day=day.AddDays(1);
+       if(action=="disable")prefs.SaveOptions(official,false,false,autoUpdate:false);
+       resume.Set();
+       Check(running.Result==null,"stale offer after "+action);
+     }
+   }
+#endif
+   File.WriteAllText(path,"{\"AutoUpdate\":\"bad\"}");
+   Check(!Preferences.Read().AutoUpdate,"invalid opt-out fails closed");
+   File.WriteAllText(path,"{broken");
+   prefs=Preferences.Read();prefs.AutoUpdate=true;prefs.Feed=official;
+   Check(!session(prefs).Enabled&&File.ReadAllText(path)=="{broken","read failures stay offline");
+ }
  public static void Main(){
    string home=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"prefs-"+Guid.NewGuid().ToString("N"));
    Directory.CreateDirectory(home);
@@ -91,6 +170,7 @@ internal static class PreferencesTests {
      Check(fail.ReadFailed&&fail.Feed==null,"malformed preferences do not pick an update source");Reject(()=>fail.Save());
      Check(File.ReadAllText(path)==invalid,"preserved invalid file");
    }
+   AutomaticChecks(path);
    File.Delete(path);Directory.Delete(home,false);
    Console.WriteLine("PASS isolated preference tests "+passed);
  }

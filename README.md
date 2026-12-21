@@ -49,21 +49,21 @@
 
 </details>
 
-> **时汐 0.2.6** 适用于 Windows 10 / 11 x64。[时汐官网](https://www.psylovecl.com/shixi/) 提供在线安装器。原名「时隙」，英文名和正式版数据目录仍是 Shixi。想先体验源码，可用下方的独立试用构建，和已有日程分开。
+> **时汐 0.2.7** 适用于 Windows 10 / 11 x64。[时汐官网](https://www.psylovecl.com/shixi/) 提供在线安装器。原名「时隙」，英文名和正式版数据目录仍是 Shixi。想先体验源码，可用下方的独立试用构建，和已有日程分开。
 
 ### 安装到自己的电脑
 
-打开[0.2.6 在线安装器](https://www.psylovecl.com/shixi/ShixiSetup-0.2.6.exe)，点「安装并打开」。安装器本身不依赖 .NET，会检查并按需从微软获取 [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48) 与 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。Windows 可能要求管理员授权，若系统要求重启，重启后再打开安装包。
+1. 从[时汐官网](https://www.psylovecl.com/shixi/)下载并打开 [ShixiSetup-0.2.7.exe](https://www.psylovecl.com/shixi/ShixiSetup-0.2.7.exe)。安装器小于 1 MiB，首次安装还要下载约 206 MiB 的应用组件。
+2. 保留「在桌面创建快捷方式」的勾选，点「安装并打开」。只想从「开始」菜单打开时汐？取消勾选即可。若电脑缺少 [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48) 或 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)，第一步就能选是否创建快捷方式。向导会在你确认后从微软另行下载缺少的组件。按 Windows 提示授权，若需重启，重启后重新打开安装包。
+3. 安装完成后，双击桌面的「时汐」或从「开始」菜单打开。误删图标时，在正式安装版的「设置 → 通用 → 桌面快捷方式」点「创建或恢复」。再次打开同一版本安装包，可以选「打开时汐」或「修复安装」。
 
-安装器不到 1 MiB。首次安装还要下载约 206 MiB 的应用组件，缺少的微软运行时另计。更新时通过校验的模型可以保留。
+**还在用 0.2.6 或更早版本？** 请先手动更新一次。在「设置 → 软件更新」点「检查更新」，或退出旧版后运行官网安装包。早期版本的地址栏为空时，可填入 `https://www.psylovecl.com/shixi/` 后保存并检查。
 
-**0.2.6 正式版默认使用官方更新目录** `https://www.psylovecl.com/shixi/`。在「设置 → 软件更新」中点「检查更新」才会联网获取版本信息。升级会保留自定义地址和已保存的关闭状态。点「恢复官方地址」会立即保存，也可以编辑或清空地址后点「保存地址」。[查看更新设置说明](docs/使用指南.md#软件更新)。
-
-如果还在用 0.2.5 或更早版本，且更新地址为空，可以手动填入上面的目录后检查更新，或退出旧版后运行新版安装器。
+0.2.7 沿用 0.2.6 的官方更新目录。使用官方目录的正式版默认每天首次打开时检查一次，发现新版只在工具栏显示「有新版」，确认后才下载。在「设置 → 软件更新」关闭「每天首次打开时检查更新」后，仍可随时手动检查。自定义地址和已保存的空地址都会保留，均不会自动请求。[查看更新设置说明](docs/使用指南.md#软件更新)。
 
 ## 架构图
 
-窗口、日程和识别都在 Windows 本机运行。实线表示本机操作，虚线表示用户发起检查更新、安装或修复时的网络请求。
+窗口、日程和识别都在 Windows 本机运行。实线表示本机操作，虚线表示每日或手动检查版本、确认下载和安装修复时的网络请求。
 
 ```mermaid
 flowchart TB
@@ -78,15 +78,17 @@ flowchart TB
     D["日程校验与事务<br/>PlannerStore"] <--> DB[("SQLite")]
     A["麦克风和停顿检测<br/>VoiceCapture"] -->|音频帧| L["LocalSpeech"]
     L <-->|本机管道| S["独立语音进程<br/>Paraformer + ONNX Runtime"]
-    U["检查签名和下载<br/>UpdateClient"] --> X["原生引导器<br/>Bootstrap.c"]
+    U["检查签名和下载<br/>UpdateClient"] -->|用户确认并校验通过| X["原生引导器<br/>Bootstrap.c"]
     X --> F["安装器<br/>复用、修复与回滚"]
     W <--> D
     W --> A
     L -->|识别文字| W
-    W --> U
+    W -->|手动检查| U
+    W --> Q["每日检查<br/>AutomaticUpdates"]
+    Q -->|仅官方目录的清单| U
   end
   B <-->|WebView2 消息| W
-  U -.->|检查更新| H["HTTPS 更新站点"]
+  U -.->|获取清单或经确认下载安装包| H["HTTPS 更新站点"]
   F -.->|经确认补齐缺失组件| H
   X -.->|按需获取运行时| M["微软官方分发站点"]
 ```
@@ -167,9 +169,10 @@ Windows 10 / 11 x64，准备 PowerShell 5.1 或 7、.NET Framework 4.8 编译器
 
 ## 数据与联网边界
 
-- 日程和修改记录位于 `planner.sqlite3`，偏好位于 `preferences.json`。可以恢复历史版本和导出 JSON。数据库和备份没有额外加密，请妥善保管。
+- 日程和修改记录保存在 `planner.sqlite3`，偏好位于 `preferences.json`。可以恢复历史版本和导出 JSON。数据库和备份没有额外加密，请妥善保管。
 - 点击麦克风后才开始录音，音频通过本机管道传给识别进程。应用不保存音频文件，不上传日程、原始音频或识别文字。日常安排和识别可以断网使用。
-- 启动应用、打开设置、保存或恢复更新地址都不会自动检查更新。只有手动点「检查更新」才获取签名清单，确认后才下载安装包。更新时缺失或损坏的组件会单独询问是否修复。独立试用版禁用更新。
+- 0.2.7 正式版默认每天首次打开时向官方目录请求一份签名清单。关闭自动检查后，只在你点「检查更新」时请求清单。独立试用版禁用更新。遇到新版不会自动下载安装包，缺失或损坏的组件也会另行询问是否修复。
+- 访问更新站点时，服务器日志会记录 IP 地址、访问时间和请求的文件名。请求不含日程、录音或识别文字。
 - [Windows 工作流](.github/workflows/windows.yml) 负责构建和测试。仓库只包含更新公钥。更新清单签名与 Windows Authenticode 发布者签名用途不同，此版未做 Authenticode 签名。
 
 语音组件的来源和许可见 [VoiceNotices.txt](docs/VoiceNotices.txt)。发行包还附带 WebView2 的 `LICENSE.txt`。

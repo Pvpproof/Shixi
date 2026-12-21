@@ -10,7 +10,7 @@ function host(){
   let receive;
   const sim=window.syntheticPrefs={
     prefs:{feed:'',version:'0.2.5',pin:false,tray:false,...initial},
-    calls:[],requests:[],refuse:false
+    calls:[],requests:[],links:0,refuse:false
   };
   window.chrome=window.chrome||{};
   window.chrome.webview={
@@ -21,6 +21,11 @@ function host(){
         const render=window.setLakeScene;
         window.setLakeScene=(...args)=>{sim.calls.push(args);return render?.(...args);};
         result={days:'{}',prefs:{...sim.prefs}};
+      }else if(op==='desktop-shortcut'){
+        if(!sim.prefs.canCreateShortcut||Object.keys(values).length)throw Error('Unexpected desktop request');
+        sim.links++;
+        if(sim.refuse)ok=false;
+        else result='时汐 (Shixi)';
       }else if(op==='prefs'){
         sim.requests.push(values);
         if(sim.refuse)ok=false;
@@ -150,8 +155,23 @@ async function run(){
     assert.equal(await dial.count(),0,'future day has no ticking dial');
     await p.keyboard.press('t');
     assert.equal(await dial.count(),1);
+    // The restore action only exists in an installed copy and takes no path from the page.
+    await seed({canCreateShortcut:false});
+    assert.equal(await p.locator('#sx-desktop').count(),0);
+    await p.setViewportSize({width:360,height:480});
+    await seed({canCreateShortcut:true});
+    const shortcut=p.locator('#sx-desktop');
+    await shortcut.click();
+    await p.waitForFunction(()=>document.querySelector('#sx-feedback').textContent.includes('时汐 (Shixi)'));
+    assert.equal(await p.evaluate(()=>window.syntheticPrefs.links),1);
+    assert.equal(await shortcut.evaluate(e=>e.closest('.sx-setting').scrollWidth<=e.closest('.sx-setting').clientWidth+1),true);
+    await p.evaluate(()=>{window.syntheticPrefs.refuse=true;});
+    await shortcut.click();
+    await p.locator('#sx-feedback.negative').waitFor();
+    assert.equal(await shortcut.isEnabled(),true);
+    assert.equal(await p.evaluate(()=>window.syntheticPrefs.requests.length),0);
     assert.equal(errors,0);
-    console.log('PASS time backgrounds, reduced motion preference, voice pause, compact settings and rollback');
+    console.log('PASS time backgrounds, voice pause, desktop restore, compact settings and rollback');
   }finally{await browser.close();}
 }
 run().catch(err=>{console.error(err);process.exitCode=1;});

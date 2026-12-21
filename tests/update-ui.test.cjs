@@ -30,6 +30,7 @@ function host(){
         case 'init':result={days:'{}',prefs:{...prefs}};break;
         case 'prefs':
           Object.assign(prefs,{feed:msg.feed,pin:msg.pin,tray:msg.tray});
+          if(typeof msg.autoUpdate==='boolean')prefs.autoUpdate=msg.autoUpdate;
           result={...prefs};
           break;
         case 'check':result=stub.offer;break;
@@ -64,7 +65,7 @@ async function run(){
     };
     const layout=async()=>{
       assert.equal(await page.evaluate(()=>[...document.querySelectorAll(
-        '#sx-options,.sx-scroll,.sx-source,.sx-feed-head,.sx-controls,#sx-release,.sx-release-info,.sx-transfer'
+        '#sx-options,.sx-scroll,.sx-source,.sx-feed-head,.sx-controls,#sx-daily,#sx-release,.sx-release-info,.sx-transfer'
       )].every(el=>el.scrollWidth<=el.clientWidth+1)),true,'Update UI overflow');
     };
     const start=async()=>{
@@ -107,6 +108,7 @@ async function run(){
     assert.equal(await loc('updates').isVisible(),true);
     assert.deepEqual(await page.evaluate(()=>window.updates.ops.map(m=>m.op)),['init']);
     assert.equal(await loc('restore-feed').isVisible(),false,'Legacy hosts have no default to restore');
+    assert.equal(await loc('daily').isVisible(),false);
 
     await check('增量更新\n优化待办列表的键盘操作。');
     assert.equal(await loc('release').locator('b').innerText(),'可用版本 0.5.1');
@@ -170,9 +172,12 @@ async function run(){
     const official='https://official.invalid/planner/', custom='https://custom.invalid/shixi/';
     const ops=()=>page.evaluate(()=>window.updates.ops.map(m=>m.op));
     const persisted=()=>page.evaluate(()=>window.updates.prefs);
-    const open=async values=>{
+    const load=async values=>{
       await page.goto(url+'?fixture='+encodeURIComponent(JSON.stringify(values)));
       await page.waitForSelector('html[data-ready=true]');
+    };
+    const open=async values=>{
+      await load(values);
       await page.evaluate(()=>window.shixi.settings());
       await loc('tab-updates').click();
       assert.deepEqual(await ops(),['init']);
@@ -254,8 +259,124 @@ async function run(){
     await loc('tab-updates').click();
     assert.equal(await loc('check').isDisabled(),true);
     assert.deepEqual(await ops(),['init','prefs']);
+    assert.equal(await loc('daily').isVisible(),false);
+
+    const automatic=loc('auto-update'),hint=page.locator('.sx-view-update:visible');
+    const daily={officialFeed:official,feed:official,pin:true,tray:true};
+    const notify=(version='0.5.1')=>page.evaluate(version=>window.updates.send({op:'update-ready',version}),version);
+    const close=async()=>{
+      await press('Escape');
+      await loc('options').waitFor({state:'hidden'});
+    };
+    // No implicit networking or source changes, including with an old host
+    // that omits autoUpdate. A failed switch write must visibly roll back.
+    await open(daily);
+    assert.equal(await automatic.isChecked(),true);
+    assert.match(await loc('daily-note').innerText(),/不会自动下载/);
+    await page.evaluate(()=>{window.updates.failNext='prefs';});
+    await automatic.click();
+    await focus('auto-update');
+    assert.equal(await automatic.isChecked(),true);
+    assert.match(await loc('feedback').innerText(),/重试/);
+    await press('Space');
+    assert.equal((await persisted()).autoUpdate,false);
+    assert.equal(await automatic.isChecked(),false);
+    assert.deepEqual(await ops(),['init','prefs','prefs']);
+    const write=await page.evaluate(()=>window.updates.ops.at(-1));
+    assert.deepEqual(write,{op:'prefs',id:write.id,autoUpdate:false,feed:official,pin:true,tray:true});
+    await close();
+    await notify();
+    assert.equal(await hint.count(),0);
+    await open(await persisted());
+    assert.equal(await automatic.isChecked(),false);
+    await automatic.click();
+    assert.equal((await persisted()).autoUpdate,true);
+    assert.deepEqual(await ops(),['init','prefs']);
+    await loc('feed').fill(custom);
+    assert.equal(await automatic.isDisabled(),true);
+    await notify();
+    await focus('feed');
+    assert.equal(await loc('feed').inputValue(),custom);
+    assert.equal((await persisted()).feed,official);
+    await loc('set').click();
+    assert.equal(await automatic.isChecked(),false);
+    assert.equal(await automatic.isDisabled(),true);
+    await close();
+    assert.equal(await hint.count(),0);
+    assert.deepEqual(await ops(),['init','prefs','prefs']);
+    for(const values of [{feed:''},{feed:custom},{canUpdate:false},{officialFeed:''}]){
+      await open({...daily,...values});
+      assert.equal(await automatic.isDisabled(),true);
+      assert.equal(await automatic.isChecked(),false);
+      await close();
+      await notify();
+      assert.equal(await hint.count(),0);
+      assert.deepEqual(await ops(),['init']);
+    }
+
+    // A message must not replace any editor, move focus, or initiate a check.
+    await load(daily);
+    for(const value of ['0.5.0','0.3.1','0.5.1<script>','1.2',null])await notify(value);
+    assert.equal(await hint.count(),0);
+    await press('n');
+    const sentence=page.locator('#sentence');
+    await sentence.fill('保留草稿');
+    await notify();
+    assert.equal(await sentence.inputValue(),'保留草稿');
+    assert.equal(await sentence.evaluate(el=>document.activeElement===el),true);
+    assert.equal(await hint.count(),0);
+    assert.deepEqual(await ops(),['init']);
+    await press('Escape');
+    await hint.waitFor();
+    assert.match(await hint.getAttribute('aria-label'),/0\.5\.1/);
+    assert.match(await hint.getAttribute('title'),/软件更新/);
+    await page.locator('.sx-hide-update:visible').click();
+    await notify();
+    assert.equal(await hint.count(),0);
+    assert.deepEqual(await ops(),['init']);
+
+    // Test a long date with a year on both sides of the responsive breakpoints.
+    await page.locator('[data-action=calendar]:visible').click();
+    await page.locator('.jump input').fill('2043-12-31');
+    await page.locator('.jump button').click();
+    await notify('0.5.2');
+    for(const width of [320,370,421,640,641,796,936,1001,1220]){
+      await page.setViewportSize({width,height:width<641?450:780});
+      const row=page.locator(width<641?'.small-head':'.toolbar');
+      await row.locator('.sx-notice').waitFor();
+      assert.equal(await row.evaluate(header=>{
+        const area=header.getBoundingClientRect();
+        return [...header.querySelectorAll('button')].every(button=>{
+          const rect=button.getBoundingClientRect();
+          return !rect.width||(rect.left>=0&&rect.right<=area.right+1&&
+            button.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)));
+        });
+      }),true,'All toolbar controls remain unobstructed at '+width);
+    }
+    assert.deepEqual(await ops(),['init']);
+
+    // Explicitly opening the notice always rechecks; failures leave a retry.
+    await page.evaluate(()=>{window.updates.failNext='check';});
+    await hint.click();
+    await focus('check');
+    assert.match(await loc('feedback').innerText(),/重试/);
+    assert.equal(await loc('release').isVisible(),false);
+    await close();
+    await page.setViewportSize({width:320,height:450});
+    await page.locator('.small-head .sx-view-update').waitFor();
+    await page.evaluate(()=>{window.updates.offer={version:'0.5.3',notes:'已重新验证',size:123456};});
+    await hint.focus();
+    await press('Enter');
+    await loc('release').waitFor();
+    await focus('release');
+    await layout();
+    assert.equal(await loc('release').locator('b').innerText(),'可用版本 0.5.3');
+    assert.equal((await persisted()).feed,official);
+    await close();
+    assert.equal(await hint.count(),0);
+    assert.deepEqual(await ops(),['init','check','check']);
     assert.equal(errors,0);
-    console.log('PASS offline update UI: official/custom/disabled feeds, retry, privacy, package size, progress, cancel, keyboard and compact layout');
+    console.log('PASS offline update UI: daily opt-out, passive hint, draft safety, recheck, official/custom/disabled feeds, retry, size, progress, cancel and compact layout');
   } finally {
     await browser.close();
   }

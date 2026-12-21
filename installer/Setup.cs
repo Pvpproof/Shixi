@@ -14,77 +14,6 @@ using System.Collections.Generic;
 using Microsoft.Win32;
 
 namespace Shixi.Setup {
-    // Install a verified launcher before touching any previous one. The reader only
-    // returns targets of plain shortcuts (no custom command-line arguments).
-    sealed class StartMenuLinks {
-        readonly string directory,mainFile,current,alternate,legacy;
-        readonly Func<string,string> readTarget;
-
-        internal StartMenuLinks(string directory,string mainFile,Func<string,string> readTarget){
-            if(String.IsNullOrEmpty(directory))throw new IOException("找不到开始菜单目录。");
-            this.directory=directory;
-            this.mainFile=mainFile;
-            this.readTarget=readTarget;
-            current=Path.Combine(directory,"时汐.lnk");
-            alternate=Path.Combine(directory,"时汐 (Shixi).lnk");
-            legacy=Path.Combine(directory,"时隙.lnk");
-        }
-
-        bool Owned(string path){
-            try{
-                return File.Exists(path)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)==0&&
-                    String.Equals(readTarget(path),mainFile,StringComparison.OrdinalIgnoreCase);
-            }catch(System.Runtime.InteropServices.COMException){return false;}
-            catch(IOException){return false;}
-            catch(UnauthorizedAccessException){return false;}
-        }
-        bool Occupied(string path){
-            return Directory.Exists(path)||(File.Exists(path)&&!Owned(path));
-        }
-        void RemoveOwned(string path){
-            // Recheck after registration. A locked or unreadable link must not
-            // undo an otherwise successful upgrade or block a later uninstall.
-            try{if(Owned(path))File.Delete(path);}
-            catch(IOException){}
-            catch(UnauthorizedAccessException){}
-        }
-
-        internal void Install(Action<string> create,Action register){
-            Directory.CreateDirectory(directory);
-            string path=Occupied(current)?alternate:current;
-            if(Occupied(path))throw new IOException("开始菜单中已有同名快捷方式，请先将其重命名。");
-            bool added=false;
-            try{
-                if(!Owned(path)){
-                    string temp=Path.Combine(directory,".Shixi-"+Guid.NewGuid().ToString("N")+".lnk");
-                    try{
-                        // Preserve the original link's icon, hotkey and other customizations.
-                        string source=Owned(alternate)?alternate:Owned(legacy)?legacy:null;
-                        if(source!=null)File.Copy(source,temp);
-                        else create(temp);
-                        if(!Owned(temp))throw new IOException("无法验证时汐的开始菜单快捷方式。");
-                        File.Move(temp,path); // Never overwrite a newly arrived link.
-                        added=true;
-                    }finally{if(!added)File.Delete(temp);}
-                }
-                register();
-            }catch{
-                if(added)RemoveOwned(path);
-                throw;
-            }
-            if(Owned(path)){
-                RemoveOwned(legacy);
-                if(path==current)RemoveOwned(alternate);
-            }
-        }
-
-        internal void Remove(){
-            RemoveOwned(current);
-            RemoveOwned(alternate);
-            RemoveOwned(legacy);
-        }
-    }
-
     static partial class Installer {
         const string RegistryKeyName=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\Shixi";
         const string RemoveName="Uninstall.exe", RemoveEntry="Shixi.Remove.exe";
@@ -121,20 +50,12 @@ namespace Shixi.Setup {
             var gate=new Mutex(false,Instance,out first);
             if(first)return gate;
             gate.Dispose();
-            throw new InvalidOperationException("请先退出时汐，再重试。如果时汐在系统托盘中，请右击图标选择退出。");
+            throw new InvalidOperationException("时汐还在运行。请先保存手上的内容，右击任务栏右下角的时汐图标，选择「退出」，再点「重试」。如果没看到图标，请先点右下角的向上箭头。");
         }
 
 #if !INSTALL_TEST
-        static dynamic OpenShortcut(string path){
-            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
-            return shell.CreateShortcut(path);
-        }
-        static StartMenuLinks Menu(){
-            return new StartMenuLinks(Environment.GetFolderPath(Environment.SpecialFolder.Programs),MainFile,path=>{
-                dynamic link=OpenShortcut(path);
-                return String.IsNullOrEmpty((string)link.Arguments)?(string)link.TargetPath:null;
-            });
-        }
+        static LauncherLinks Menu(){return LauncherLinks.ForStartMenu(MainFile);}
+        static LauncherLinks Desktop(){return LauncherLinks.ForDesktop(MainFile);}
 
         static DialogResult Ask(string text,MessageBoxButtons buttons=MessageBoxButtons.OK){
             return MessageBox.Show(text,"时汐  "+BuildVersion.ToString(3),buttons,MessageBoxIcon.Information,
@@ -159,6 +80,14 @@ namespace Shixi.Setup {
         }
 
         static bool ExistingInstall(){return File.Exists(MainFile)||File.Exists(Uninstaller);}
+        static bool SameRelease(){
+            if(!File.Exists(MainFile)||!File.Exists(Uninstaller))return false;
+            try{return AssemblyName.GetAssemblyName(MainFile).Version==BuildVersion&&
+                       AssemblyName.GetAssemblyName(Uninstaller).Version==BuildVersion;}
+            catch(IOException){return false;}
+            catch(UnauthorizedAccessException){return false;}
+            catch(BadImageFormatException){return false;}
+        }
 
         // A fresh setup can consent to the complete download in one step. Neither a
         // URL nor an installation path is accepted from the launcher. ComponentPlan
@@ -166,18 +95,38 @@ namespace Shixi.Setup {
         sealed class InstallOffer {
             internal readonly bool Update;
             internal readonly bool AutoStart=false;
+            internal readonly bool AlreadyInstalled;
+            internal bool CreateDesktop=true;
+#if !INSTALL_TEST
+            internal readonly bool DesktopPresent;
+            internal string ShortcutNotice;
+#endif
             internal readonly string Detail,Source=null;
             internal const string Marker="SHIXI_SETUP_CONFIRMED";
+            internal const string DesktopMarker="SHIXI_SETUP_DESKTOP";
 
             internal InstallOffer(string[] args){
                 string marker=Environment.GetEnvironmentVariable(Marker);
+                string desktop=Environment.GetEnvironmentVariable(DesktopMarker);
                 if(marker!=null)Environment.SetEnvironmentVariable(Marker,null);
+                if(desktop!=null)Environment.SetEnvironmentVariable(DesktopMarker,null);
                 bool requested=args.Length==1&&args[0]=="/setup-confirmed";
                 if(args.Length!=0&&!requested)throw new ArgumentException("安装参数无效，请直接打开安装程序。");
                 Update=ExistingInstall();
+                AlreadyInstalled=Update&&SameRelease();
+#if !INSTALL_TEST
+                // A failure to resolve a redirected desktop must not block installation.
+                bool asked=false;
+                try{
+                    using(var k=Registry.CurrentUser.OpenSubKey(RegistryKeyName))
+                        asked=k!=null&&k.GetValue("DesktopShortcut") is int;
+                    DesktopPresent=Desktop().HasShortcut;
+                }catch(Exception ex){if(!LauncherLinks.IsShellFailure(ex))throw;}
+                CreateDesktop=LauncherLinks.DefaultDesktop(Update,asked,DesktopPresent);
+#endif
 #if INCREMENTAL
                 if(Update){
-                    Detail="复用本机已有组件，缺失或损坏时会单独询问是否修复。";
+                    Detail="已装好的语音模型会保留。需要补下载时会先询问你。";
                     return;
                 }
                 using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("reuse.json")){
@@ -193,7 +142,8 @@ namespace Shixi.Setup {
                     }
                 }
 #if !PREVIEW
-                AutoStart=requested&&marker=="1";
+                AutoStart=requested&&marker=="1"&&(desktop=="0"||desktop=="1");
+                if(AutoStart)CreateDesktop=desktop=="1";
 #endif
 #else
                 Detail=Update?"已包含本次更新所需的全部应用组件。":"已包含离线语音模型，无需下载应用组件。";
@@ -280,7 +230,7 @@ namespace Shixi.Setup {
                     }
                     report(99);
 #if !INSTALL_TEST
-                    Register();
+                    Register(offer);
 #endif
                     committed=true;
                 }finally{
@@ -302,22 +252,27 @@ namespace Shixi.Setup {
         }
 
 #if !INSTALL_TEST
-        static void Register(){
-            Menu().Install(path=>{
-                dynamic link=OpenShortcut(path);
-                link.TargetPath=MainFile;
-                link.WorkingDirectory=Root;
-                link.IconLocation=MainFile+",0";
-                link.Save();
-            },RegisterUninstall);
+        static void Register(InstallOffer offer){
+            Menu().Install(()=>RegisterUninstall(offer.CreateDesktop));
+            // The desktop may be unavailable or entirely managed by the user's organization.
+            // A working Start menu link is enough to finish setup in that case.
+            if(!offer.CreateDesktop)return;
+            try{
+                string name=Desktop().Install(delegate{});
+                if(name!="时汐")offer.ShortcutNotice="桌面上已有同名图标。下次双击「"+name+"」即可打开时汐。";
+            }catch(Exception ex){
+                if(!LauncherLinks.IsShellFailure(ex))throw;
+                offer.ShortcutNotice="时汐已装好，桌面图标未能创建。\n\n下次按 Windows 键，输入「时汐」就能打开。在「设置 → 通用」里可以重新创建桌面图标。";
+            }
         }
 
-        static void RegisterUninstall(){
+        static void RegisterUninstall(bool desktop){
             using(var k=Registry.CurrentUser.CreateSubKey(RegistryKeyName)){
                 k.SetValue("DisplayIcon",MainFile+",0");k.SetValue("InstallLocation",Root);
                 k.SetValue("NoModify",1,RegistryValueKind.DWord);k.SetValue("NoRepair",1,RegistryValueKind.DWord);
                 k.SetValue("UninstallString","\""+Uninstaller+"\" /uninstall");
                 k.SetValue("DisplayVersion",BuildVersion.ToString(3));
+                k.SetValue("DesktopShortcut",desktop?1:0,RegistryValueKind.DWord);
                 k.SetValue("DisplayName","时汐");
             }
         }
@@ -337,7 +292,8 @@ namespace Shixi.Setup {
 
         static bool ShowInstall(InstallOffer offer){
             bool update=offer.Update;
-            string action=update?"更新":"安装";
+            bool reopen=offer.AlreadyInstalled;
+            string action=reopen?"修复":update?"更新":"安装";
             bool busy=false;
             bool contrast=SystemInformation.HighContrast;
             var accent=contrast?SystemColors.Highlight:Color.FromArgb(51,100,232);
@@ -355,14 +311,14 @@ namespace Shixi.Setup {
                 const int width=498,margin=28,body=width-2*margin;
                 form.Font=font;
                 form.FormBorderStyle=FormBorderStyle.FixedDialog;form.MaximizeBox=false;form.MinimizeBox=false;
-                form.StartPosition=FormStartPosition.CenterScreen;form.Text=action+"时汐";
+                form.StartPosition=FormStartPosition.CenterScreen;form.Text=reopen?"时汐已安装":action+"时汐";
                 form.Icon=icon;form.ShowIcon=false;form.ForeColor=ink;
                 form.BackColor=contrast?SystemColors.Window:Color.White;
                 Shixi.WindowChrome.Attach(form);
                 var image=new PictureBox{Left=margin,Top=24,Width=52,Height=52,Image=bitmap,SizeMode=PictureBoxSizeMode.Zoom};
                 var heading=new Label{Left=92,Top=20,Width=345,Height=34,Font=title,Text="时汐"};
                 var version=new Label{Left=94,Top=55,Width=350,Height=22,ForeColor=muted,Font=meta,Text=BuildVersion.ToString(3)+"    ·    Windows x64"};
-                var detail=new Label{Left=margin,Top=96,Width=body,Height=26,Text=offer.Detail};
+                var detail=new Label{Left=margin,Top=96,Width=body,Height=26,Text=reopen?"这台电脑已安装当前版本。直接打开就可以了。":offer.Detail};
                 int next=detail.Bottom;
                 if(offer.Source!=null){
                     var source=new Label{Left=margin,Top=next,Width=body,ForeColor=muted,Font=meta,
@@ -372,22 +328,35 @@ namespace Shixi.Setup {
                     next=source.Bottom;
                 }
                 var scope=new Label{Left=margin,Top=next,Width=body,Height=23,Font=meta,ForeColor=muted,
-                    Text=update?"保留本机日程与设置，仅更新当前用户的应用。":"仅为当前用户安装，使用系统的 .NET Framework 4.8 和 WebView2。"};
-                var path=new Label{Left=margin,Top=scope.Bottom+10,Width=body,Height=24,Font=meta,ForeColor=muted,
-                    AutoEllipsis=true,UseMnemonic=false,Text=Root};
-                var status=new Label{Left=margin,Top=path.Top,Width=body,Height=24,Font=meta,Visible=false,
+                    Text=reopen?"如果打不开或缺少文件，请选「修复安装」。":update?"保留日程与设置。完成后自动打开时汐。":"安装好就会自动打开。下次也能从开始菜单找到「时汐」。"};
+                var daily=new Label{Left=margin,Top=scope.Bottom,Width=body,Height=23,Font=meta,ForeColor=muted,
+                    Text="默认每天检查一次官网，只提示新版本。可在「软件更新」中关闭。",Visible=!reopen};
+                var shortcut=new CheckBox{Left=margin,Top=daily.Bottom+6,Width=body,Height=27,
+                    Text=offer.DesktopPresent?"桌面已有时汐快捷方式":"在桌面创建快捷方式",UseVisualStyleBackColor=true,
+                    Checked=offer.DesktopPresent||offer.CreateDesktop,Enabled=!offer.DesktopPresent,Visible=!reopen,TabIndex=2};
+                var status=new Label{Left=margin,Top=shortcut.Top,Width=body,Height=27,Font=meta,Visible=false,
                     ForeColor=ink,AccessibleRole=AccessibleRole.StatusBar};
                 var track=new Panel{Left=margin,Top=status.Bottom+3,Width=body,Height=5,Visible=false,
                     AccessibleRole=AccessibleRole.ProgressBar,AccessibleName=action+"进度",BackColor=contrast?SystemColors.Control:Color.FromArgb(232,236,245)};
                 var filled=new Panel{Left=0,Top=0,Width=0,Height=5,BackColor=accent};
                 track.Controls.Add(filled);
-                var go=new Button{Left=width-margin-128,Top=track.Bottom+17,Width=128,Height=38,Text=action+"并打开",BackColor=accent,
+                var go=new Button{Left=width-margin-128,Top=track.Bottom+17,Width=128,Height=38,Text=reopen?"打开时汐":action+"并打开",BackColor=accent,
                     ForeColor=contrast?SystemColors.HighlightText:Color.White,FlatStyle=FlatStyle.Flat,TabIndex=0};
                 var cancel=new Button{Left=go.Left-96,Top=go.Top,Width=84,Height=38,Text="取消",FlatStyle=FlatStyle.Flat,TabIndex=1,DialogResult=DialogResult.Cancel};
+                var repair=new Button{Left=margin,Top=go.Top,Width=107,Height=38,Text="修复安装",Visible=reopen,
+                    FlatStyle=FlatStyle.Flat,TabIndex=3,ForeColor=contrast?ink:accent};
+                repair.FlatAppearance.BorderSize=0;
+                repair.Click+=delegate{
+                    reopen=false;repair.Visible=false;
+                    form.Text="修复时汐";go.Text="修复并打开";
+                    detail.Text=offer.Detail;scope.Text="修复应用文件，保留你的日程与设置。";
+                    daily.Visible=shortcut.Visible=true;
+                    go.Focus();
+                };
                 go.FlatAppearance.BorderSize=0;
                 cancel.FlatAppearance.BorderColor=contrast?ink:Color.FromArgb(223,227,235);
                 form.ClientSize=new Size(width,go.Bottom+25);
-                form.Controls.AddRange(new Control[]{image,heading,version,detail,scope,path,status,track,cancel,go});
+                form.Controls.AddRange(new Control[]{image,heading,version,detail,scope,daily,shortcut,status,track,repair,cancel,go});
                 form.AcceptButton=go;form.CancelButton=cancel;
                 CancellationTokenSource stop=null;
                 bool closeOnCancel=false;
@@ -408,13 +377,16 @@ namespace Shixi.Setup {
                 };
                 go.Click+=async delegate{
                     if(busy)return;
+                    if(reopen){form.DialogResult=DialogResult.OK;return;}
+                    detail.Text=offer.Detail;
+                    offer.CreateDesktop=shortcut.Checked;
                     var pending=new CancellationTokenSource();
                     stop=pending;closeOnCancel=false;
                     busy=true;go.Enabled=false;
                     cancel.DialogResult=DialogResult.None;
-                    filled.Width=0;track.Visible=status.Visible=true;path.Visible=false;
+                    filled.Width=0;track.Visible=status.Visible=true;shortcut.Visible=false;
                     string label="正在解压应用和离线语音模型";
-                    go.Text=action+"中…";status.Text="正在准备安装文件…";
+                    go.Text=action+"中…";status.Text="正在准备文件…";
                     IProgress<string> phase=new Progress<string>(text=>{
                         if(stop!=pending||form.IsDisposed||pending.IsCancellationRequested)return;
                         label=text;status.Text=label+"…";
@@ -434,15 +406,21 @@ namespace Shixi.Setup {
                         await RunInstall(offer,progress.Report,approve,phase.Report,pending.Token);
                         busy=false;form.DialogResult=DialogResult.OK;
                     }catch(OperationCanceledException){
-                        status.Text="已取消，原有文件保持不变。";
+                        detail.Text="已取消。原有文件没有改动，可点「重试」继续。";
                         if(closeOnCancel){busy=false;form.DialogResult=DialogResult.Cancel;}
                     }catch(Exception ex){
-                        status.Visible=false;path.Visible=true;
-                        MessageBox.Show(form,ex.Message,"时汐 · "+action+"未完成",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                        string reason=ex.Message;
+                        if(ex is UnauthorizedAccessException)
+                            reason="无法写入安装位置。请检查当前账户能否在此电脑上安装应用，然后点「重试」。";
+                        else if(ex is IOException&&((ex.HResult&65535)==112||(ex.HResult&65535)==39))
+                            reason="磁盘空间不够。请先清理一些空间，再点「重试」。";
+                        else if(ex is TimeoutException||ex.InnerException is System.Net.WebException)
+                            reason="下载中断。请确认电脑已连上网络，再点「重试」。";
+                        MessageBox.Show(form,reason,"时汐 · "+action+"未完成",MessageBoxButtons.OK,MessageBoxIcon.Warning);
                     }finally{
                         busy=false;stop=null;pending.Dispose();
                         if(!form.IsDisposed&&form.DialogResult==DialogResult.None){
-                            track.Visible=false;go.Enabled=cancel.Enabled=true;
+                            track.Visible=status.Visible=false;shortcut.Visible=true;go.Enabled=cancel.Enabled=true;
                             cancel.DialogResult=DialogResult.Cancel;go.Text="重试";
                         }
                     }
@@ -467,6 +445,8 @@ namespace Shixi.Setup {
                 foreach(string name in Files)File.Delete(Path.Combine(Root,name));
 #if !INSTALL_TEST
                 Menu().Remove();
+                try{Desktop().Remove();}
+                catch(Exception ex){if(!LauncherLinks.IsShellFailure(ex))throw;}
                 Registry.CurrentUser.DeleteSubKey(RegistryKeyName,false);
 #endif
                 if(!Directory.EnumerateFileSystemEntries(Root).Any())Directory.Delete(Root,false);
@@ -586,7 +566,15 @@ namespace Shixi.Setup {
                         Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/#download");
                     return 1;
                 }
-                if(ShowInstall(offer))Process.Start(new ProcessStartInfo(MainFile){UseShellExecute=false,WorkingDirectory=Root});
+                if(ShowInstall(offer)){
+                    if(offer.ShortcutNotice!=null)Ask(offer.ShortcutNotice);
+                    try{Process.Start(new ProcessStartInfo(MainFile){UseShellExecute=false,WorkingDirectory=Root});}
+                    catch(Exception ex){
+                        if(!(ex is IOException||ex is UnauthorizedAccessException||ex is System.ComponentModel.Win32Exception))throw;
+                        Ask("没能打开时汐。请重新打开这份安装包，选择「修复安装」。修复不会清除你的日程。");
+                        return 1;
+                    }
+                }
 #endif
                 return 0;
             }catch(Exception e){

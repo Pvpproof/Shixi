@@ -28,6 +28,8 @@ namespace Shixi {
         bool closeAnyway,ready,awaitingClose,changingWindow,networkBusy;
         bool? lastVisible;
         readonly Timer closeTimeout=new Timer{Interval=4500};
+        readonly Timer updateTimer=new Timer();
+        readonly AutomaticUpdates automatic;
         internal PlannerWindow(PlannerStore db){
             store=db;
             foreach(string name in new[]{"index.html","style.css","app.js","interpret.js","scenery.js","planner.js","bridge.js","options.css","recall.js","recall.css",
@@ -42,6 +44,9 @@ namespace Shixi {
             catch(FileNotFoundException){publicKey=String.Empty;}
 #endif
             prefs=Preferences.Read(publicKey.Length>0);
+            automatic=new AutomaticUpdates(prefs,publicKey);
+            updateTimer.Tick+=OnUpdateTimer;
+            Activated+=delegate{ScheduleAutomaticCheck();};
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             AutoScaleMode=AutoScaleMode.None;
             KeyPreview=true;
@@ -98,6 +103,7 @@ namespace Shixi {
                 core.ProcessFailed+=delegate(object s,CoreWebView2ProcessFailedEventArgs a){
                     if(a.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited){
                         CancelDownload();CancelVoice();ready=false;
+                        updateTimer.Stop();automatic.Invalidate();
                         if(MessageBox.Show(this,"界面进程已停止。重新载入最近写入磁盘的日程吗？","时汐",MessageBoxButtons.YesNo)==DialogResult.Yes)core.Reload();
                     }
                 };
@@ -185,7 +191,11 @@ namespace Shixi {
             base.OnFormClosing(e);
         }
         protected override void Dispose(bool disposing){
-            if(disposing){CancelDownload();CancelVoice();tray.Visible=false;tray.Dispose();closeTimeout.Dispose();}
+            if(disposing){
+                updateTimer.Dispose();
+                if(automatic!=null)automatic.Invalidate();
+                CancelDownload();CancelVoice();tray.Visible=false;tray.Dispose();closeTimeout.Dispose();
+            }
             base.Dispose(disposing);
         }
         void NotifyVisibility(){
@@ -194,6 +204,26 @@ namespace Shixi {
             if(lastVisible==shown)return;
             lastVisible=shown;
             Post(new{op="visible",visible=shown});
+            ScheduleAutomaticCheck();
+        }
+        void ScheduleAutomaticCheck(){
+            if(Disposing||IsDisposed)return;
+            if(!ready||!Visible||WindowState==FormWindowState.Minimized||!automatic.Enabled){
+                updateTimer.Stop();return;
+            }
+            // Give the first paint priority. Restoring from the tray or sleep
+            // also checks the local day, even if a timer tick was missed.
+            updateTimer.Interval=2000;
+            updateTimer.Start();
+        }
+        async void OnUpdateTimer(object sender,EventArgs e){
+            updateTimer.Interval=60000;
+            if(!ready||!Visible||WindowState==FormWindowState.Minimized||awaitingClose||closeAnyway||networkBusy)return;
+            string version=await automatic.CheckAsync();
+            if(version==null||Disposing||IsDisposed||!ready||awaitingClose||closeAnyway||networkBusy)return;
+            try{Post(new{op="update-ready",version=version});}
+            catch(InvalidOperationException){} // The page may be unloading.
+            catch(System.Runtime.InteropServices.COMException){}
         }
         void Post(object message){
             if(!IsDisposed&&view.CoreWebView2!=null&&view.CoreWebView2.Source==Index)
@@ -204,6 +234,7 @@ namespace Shixi {
         }
         async Task<object> DownloadUpdate(int request){
             if(networkBusy||offer==null||awaitingClose)throw new InvalidOperationException("请先检查更新。");
+            automatic.DeferToday();
             networkBusy=true;
             try{
                 // Avoid a nested modal loop inside the WebView2 message callback.
@@ -246,9 +277,19 @@ namespace Shixi {
             }
         }
         bool CanUpdate {get{return publicKey.Length>0&&!prefs.ReadFailed;}}
+        static bool CanCreateShortcut(){
+#if PREVIEW || SMOKE
+            return false;
+#else
+            string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return local.Length>0&&LauncherLinks.CanRestore(Application.ExecutablePath,Path.Combine(local,"Programs","Shixi"));
+#endif
+        }
         object GetPrefs(){
             return new {mini=prefs.Mini,pin=prefs.Pin,tray=prefs.Tray,feed=prefs.Feed??"",version=Program.Version,
+                canCreateShortcut=CanCreateShortcut(),
                 officialFeed=CanUpdate?Preferences.OfficialFeed:"",
+                autoUpdate=prefs.AutoUpdate,
                 overview=prefs.Overview,zoom=prefs.TimelineZoom>=60&&prefs.TimelineZoom<=250?prefs.TimelineZoom:100,
                 sideDay=prefs.SideDay,sideSplit=prefs.SideSplit,scene=prefs.Scene,motion=prefs.Motion,pauseSeconds=prefs.PauseSeconds,
                 path=Program.Home,canUpdate=CanUpdate};
@@ -282,6 +323,7 @@ namespace Shixi {
                 switch(Field(req,"op")){
                     case "init":
                         result=new{days=store.ReadAll(),prefs=GetPrefs()};ready=true;
+                        automatic.Invalidate();
                         lastVisible=null;NotifyVisibility();break;
                     case "save":
                         store.SaveDay(Field(req,"date"),Field(req,"items"));break;
@@ -303,11 +345,16 @@ namespace Shixi {
                             feed=((string)requestedFeed).Trim();
                             if(feed.Length>0)feed=UpdateClient.ValidateBaseUrl(feed).AbsoluteUri;
                         }
-                        object motion,pause;
+                        object motion,pause,automaticValue;
+                        if(req.TryGetValue("autoUpdate",out automaticValue)&&!(automaticValue is bool))
+                            throw new ArgumentException("无效的自动检查更新设置。");
+                        bool autoUpdate=automaticValue==null?prefs.AutoUpdate:(bool)automaticValue;
+                        bool changed=autoUpdate!=prefs.AutoUpdate||feed!=prefs.Feed;
                         int seconds=req.TryGetValue("pauseSeconds",out pause)?(pause is int?(int)pause:6):prefs.PauseSeconds;
                         if(req.TryGetValue("motion",out motion)&&!(motion is bool))throw new ArgumentException("无效的动态效果设置。");
                         prefs.SaveOptions(feed,(bool)req["pin"],(bool)req["tray"],
-                            req.ContainsKey("scene")?Field(req,"scene"):prefs.Scene,motion==null?prefs.Motion:(bool)motion,seconds);
+                            req.ContainsKey("scene")?Field(req,"scene"):prefs.Scene,motion==null?prefs.Motion:(bool)motion,seconds,autoUpdate);
+                        if(changed){automatic.DeferToday();ScheduleAutomaticCheck();}
                         UpdateTray();TopMost=prefs.Pin&&prefs.Mini;offer=null;result=GetPrefs();break;
                     case "export":
                         using(var dlg=new SaveFileDialog{Title="导出本机日程",Filter="时汐备份 (*.json)|*.json",FileName="时汐备份-"+DateTime.Now.ToString("yyyyMMdd-HHmm")+".json",AddExtension=true,OverwritePrompt=true}){
@@ -321,11 +368,21 @@ namespace Shixi {
                             }
                         }
                         break;
+                    case "desktop-shortcut":
+                        if(!CanCreateShortcut())throw new InvalidOperationException("请从正式安装的时汐创建桌面快捷方式。");
+                        try{
+                            result=LauncherLinks.ForDesktop(Application.ExecutablePath).Install(delegate{});
+                        }catch(Exception ex){
+                            if(!LauncherLinks.IsShellFailure(ex))throw;
+                            throw new InvalidOperationException("无法创建桌面图标。请检查同名文件或桌面写入权限，也可以从开始菜单打开时汐。");
+                        }
+                        break;
                     case "folder":
                         Process.Start(new ProcessStartInfo{FileName=Program.Home,UseShellExecute=true});break;
                     case "check":
                         if(networkBusy)throw new InvalidOperationException("更新操作正在进行中。");
                         if(!CanUpdate||String.IsNullOrWhiteSpace(prefs.Feed))throw new InvalidOperationException("尚未配置更新源。");
+                        automatic.DeferToday();
                         networkBusy=true;offer=null;
                         try{
                             updater=new UpdateClient(prefs.Feed,publicKey,Program.Version);

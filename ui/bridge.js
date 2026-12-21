@@ -1,7 +1,7 @@
 // Only the packaged, local page can talk to this host. No browser storage fallback.
 (() => {
   'use strict';
-  const host = window.chrome?.webview;
+  let host;
   const panel = document.createElement('dialog');
   panel.id = 'sx-options';
   panel.setAttribute('aria-label','时汐设置');
@@ -13,17 +13,37 @@
   const $ = selector => panel.querySelector(selector);
   const pending = new Map();
   let writing=false, transfer=0, cancelling=false;
-  let nextId = 0, data = {}, prefs = {}, lastChange = Promise.resolve(), selectedDate = '', busy = false;
+  let nextId = 0, data = null, prefs = {}, lastChange = Promise.resolve(), selectedDate = '', busy = false;
+  function schedule(){
+    if(!data)throw Error('本机日程尚未载入。');
+    return data;
+  }
   function call(op,params={}) {
     return new Promise((resolve,reject)=>{
       const id = ++nextId;
-      if (!host) return reject(Error('请从时汐桌面程序启动。'));
-      pending.set(id,{resolve,reject,op});
+      if(op!=='init')schedule();
+      if(!host){
+        const channel=window.chrome?.webview;
+        if(!channel)throw Error('请从时汐桌面程序启动。');
+        channel.addEventListener('message',receive);
+        host=channel;
+      }
+      // Only an initial read may expire. Forget its ID so that a late reply
+      // cannot replace a newer snapshot or interrupt an editor after recovery.
+      const timeout=op==='init'?setTimeout(()=>{
+        if(pending.delete(id))reject(Error('时汐暂时没有回应。'));
+      },15000):null;
+      pending.set(id,{resolve,reject,op,timeout});
       try {host.postMessage({id,op,...params});}
-      catch(err){pending.delete(id);reject(err);}
+      catch(err){clearTimeout(timeout);pending.delete(id);reject(err);}
     });
   }
-  host?.addEventListener('message',async ({data:m})=>{
+  async function receive({data:m}){
+    if(!m)return;
+    if(m.op==='update-ready'){
+      announceUpdate(m.version);
+      return;
+    }
     if (m.op === 'update-progress') {
       if(pending.get(m.id)?.op==='download'&&!cancelling)updateProgress(m);
       return;
@@ -45,12 +65,19 @@
     const p=pending.get(m.id);
     if (!p) return;
     pending.delete(m.id);
-    if(m.ok)p.resolve(m.result);else p.reject(Error(m.error||'操作未能完成。'));
-  });
+    clearTimeout(p.timeout);
+    if(m.ok===true)p.resolve(m.result);
+    else {
+      const error=Error(m.error||'操作未能完成。');
+      if(p.op==='init'&&m.ok===false)error.name='StoreError';
+      p.reject(error);
+    }
+  }
 
   // Publish new in-memory day snapshots only AFTER SQLite has committed.
   // Rejects leave the previous snapshot and any open editor intact.
   function write(changes) {
+    schedule();
     if(writing)throw Error('正在保存上一项修改，请稍后再试。');
     const keys=Object.keys(changes);
     const [date,other]=keys;
@@ -141,6 +168,11 @@
   }
   function bindGeneral(){
     const general=$('#sx-general');
+    const desktop=$('#sx-desktop');
+    if(desktop)desktop.onclick=()=>run(async()=>{
+      const name=await call('desktop-shortcut');
+      showStatus('桌面快捷方式已就绪。双击「'+name+'」即可打开。');
+    }).then(()=>{if(panel.open)desktop.focus({preventScroll:true});});
     function reflect(){
       for(const name of ['pin','tray'])$('#sx-'+name).checked=!!prefs[name];
       $('#sx-motion').checked=prefs.motion!==false;
@@ -207,6 +239,7 @@
         <div class="sx-group">
           <label class="sx-setting"><span>迷你窗始终置顶</span><input type="checkbox" role="switch" id="sx-pin"></label>
           <label class="sx-setting"><span>关闭窗口时保留在系统托盘</span><input type="checkbox" role="switch" id="sx-tray"></label>
+          ${prefs.canCreateShortcut?'<div class="sx-setting"><span>桌面快捷方式</span><button type="button" id="sx-desktop">创建或恢复</button></div>':''}
         </div>
         <h3 id="sx-sky-title">时间背景</h3>
         <div class="sx-group sx-landscape">
@@ -250,8 +283,13 @@
           <p id="sx-feed-note"></p>
           <div class="sx-controls"><button id="sx-set" hidden>保存地址</button><button class="action" id="sx-check">检查更新</button></div>
         </div>
-        <p class="sx-note">仅在点「检查更新」时获取版本信息，不发送日程。确认后才会下载并安装。</p>
-        <section class="sx-group" id="sx-release" hidden>
+        <div class="sx-group" id="sx-daily">
+          <label class="sx-setting"><span>每天首次打开时检查更新</span>
+            <input type="checkbox" role="switch" id="sx-auto-update" aria-describedby="sx-daily-note"></label>
+          <p id="sx-daily-note"></p>
+        </div>
+        <p class="sx-note">检查更新不发送日程，下载前会请你确认。</p>
+        <section class="sx-group" id="sx-release" tabindex="-1" hidden>
           <div class="sx-release-info">
             <b></b><span id="sx-incremental" hidden>增量更新</span>
             <span class="sx-download">下载量 <span id="sx-size"></span></span>
@@ -301,9 +339,58 @@
     $('#sx-versions').hidden=!show;
     $('#sx-history').setAttribute('aria-expanded',String(show));
   }
+  // A background result is only a hint. It cannot supply a download or an
+  // address. Patch the toolbar slots alone, never an editor or the day view.
+  const officialSource=()=>!!(prefs.canUpdate&&prefs.officialFeed&&prefs.feed===prefs.officialFeed);
+  const dailyEnabled=()=>officialSource()&&prefs.autoUpdate!==false;
+  let notice='', dismissed='';
+  function noticeButtons(){
+    if(!notice)return '';
+    const label='有新版本 '+notice+'，查看软件更新';
+    return `<button type="button" class="sx-view-update" aria-label="${label}" title="${label}">
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 14V6m-3 3 3-3 3 3"/></svg>
+      <span>有新版</span></button>
+      <button type="button" class="sx-hide-update" aria-label="关闭更新提示" title="关闭更新提示">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+      </button>`;
+  }
+  function updateBadge(){
+    return `<span class="sx-notice"${notice?'':' hidden'}>${noticeButtons()}</span>`;
+  }
+  function setNotice(version){
+    if(version===notice)return;
+    notice=version;
+    for(const slot of document.querySelectorAll('.sx-notice')){
+      slot.innerHTML=noticeButtons();
+      slot.hidden=!notice;
+    }
+  }
+  function announceUpdate(version){
+    if(!dailyEnabled()||typeof version!=='string'||!/^(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){2}$/.test(version))return;
+    const installed=notice||prefs.version;
+    if(version.localeCompare(installed,'en',{numeric:true})<=0||dismissed===today()+'/'+version)return;
+    setNotice(version);
+  }
+  document.addEventListener('click',event=>{
+    const button=event.target.closest('.sx-notice button');
+    if(!button||!notice||!dailyEnabled()||!button.getClientRects().length)return;
+    if(button.classList.contains('sx-hide-update')){
+      dismissed=today()+'/'+notice;
+      setNotice('');
+    }else settings(null,true);
+  });
   function syncFeed(){
     const input=$('#sx-feed'), feed=input.value.trim(), official=prefs.officialFeed;
     const dirty=feed!==prefs.feed, unavailable=prefs.canUpdate===false;
+    const automatic=$('#sx-auto-update');
+    $('#sx-daily').hidden=!prefs.canUpdate||!official;
+    automatic.disabled=dirty||!officialSource();
+    automatic.checked=dailyEnabled();
+    $('#sx-daily-note').textContent=dirty?'保存地址后可调整，当前设置仍然有效。'
+      :!officialSource()?'仅官方地址支持每日检查，当前未启用。'
+      :automatic.checked?'仅在工具栏提示，不会自动下载。'
+      :'已关闭每日检查，仍可手动检查更新。';
+    if(!dailyEnabled())setNotice('');
     input.disabled=unavailable;
     $('#sx-check').disabled=!prefs.canUpdate||!feed;
     $('#sx-set').hidden=unavailable||!dirty;
@@ -312,50 +399,61 @@
     $('#sx-feed-note').textContent=unavailable?'此版本不支持在线更新。'
       :dirty?(feed?'请保存新的 HTTPS 目录。':'保存空地址将关闭更新。')
       :!feed?'更新已关闭。可填写 HTTPS 目录。'
-      :feed===official?'正在使用官方地址。清空并保存可关闭更新。'
+      :feed===official?'官方地址，清空并保存可关闭更新。'
       :'填写 HTTPS 目录。清空并保存可关闭更新。';
   }
   function bindFeed(){
     const input=$('#sx-feed'), save=$('#sx-set'), restore=$('#sx-restore-feed'), check=$('#sx-check');
+    const automatic=$('#sx-auto-update');
     input.value=prefs.feed;
     syncFeed();
     input.oninput=()=>{$('#sx-release').hidden=true;showStatus('');syncFeed();};
     input.onkeydown=e=>{
       if(e.key==='Enter'&&!e.isComposing&&!e.repeat&&!save.hidden){e.preventDefault();save.click();}
     };
-    async function commitPrefs(feed){
-      prefs=await call('prefs',{feed,pin:$('#sx-pin').checked,tray:$('#sx-tray').checked});
+    async function commitPrefs(feed,changes){
+      prefs=await call('prefs',{feed,pin:$('#sx-pin').checked,tray:$('#sx-tray').checked,...changes});
       input.value=prefs.feed;
       $('#sx-release').hidden=true;
     }
+    automatic.onchange=()=>run(async()=>{
+      if(!officialSource()||input.value.trim()!==prefs.feed)return;
+      await commitPrefs(prefs.feed,{autoUpdate:automatic.checked});
+      showStatus(dailyEnabled()?'已开启每日检查。':'已关闭每日检查。');
+    }).then(()=>{if(panel.open)automatic.focus({preventScroll:true});});
     for(const button of [save,restore])button.onclick=()=>run(async()=>{
       await commitPrefs(button===restore?prefs.officialFeed:input.value.trim());
       showStatus(button===restore?'已恢复官方地址。':prefs.feed?'已保存更新地址。':'已关闭更新源。');
     }).then(()=>{
       if(panel.open)(!button.hidden?button:!check.disabled?check:!restore.hidden?restore:input).focus();
     });
-    check.onclick=()=>run(async()=>{
-      const feed=input.value.trim();
-      if(!prefs.canUpdate||!feed)return;
-      $('#sx-release').hidden=true;
-      if(feed!==prefs.feed)await commitPrefs(feed);
-      showStatus('正在检查签名清单…');
-      const offer=await call('check');
-      if(!offer)return showStatus('当前已是最新版本。');
-      showRelease(offer);
-    }).then(()=>{
-      if(panel.open)($('#sx-release').hidden?check:$('#sx-install')).focus();
-    });
+    function checkNow(fromNotice=false){
+      return run(async()=>{
+        const feed=input.value.trim();
+        if(!prefs.canUpdate||!feed)return;
+        $('#sx-release').hidden=true;
+        if(feed!==prefs.feed)await commitPrefs(feed);
+        showStatus('正在检查签名清单…');
+        const offer=await call('check');
+        setNotice('');
+        if(!offer)return showStatus('当前已是最新版本。');
+        showRelease(offer);
+      }).then(()=>{
+        if(panel.open)($('#sx-release').hidden?check:fromNotice?$('#sx-release'):$('#sx-install')).focus();
+      });
+    }
+    check.onclick=()=>checkNow();
+    return checkNow;
   }
   const today=()=>new Date().toLocaleDateString('sv-SE');
-  function settings(dateKey){
-    if(panel.open||busy||writing||document.querySelector('#modal[open]'))return;
+  function settings(dateKey,fromNotice=false){
+    if(!data||panel.open||busy||writing||document.querySelector('#modal[open]'))return;
     selectedDate=dateKey||document.querySelector('[data-date-key]')?.dataset.dateKey||today();
     panel.innerHTML=optionsView();
     bindTabs();
     $('#sx-ver').textContent='时汐 '+prefs.version;
     bindGeneral();
-    bindFeed();
+    const checkNow=bindFeed();
     $('#sx-history').textContent='查看 '+selectedDate+' 的修改记录';
     $('#sx-close').onclick=()=>panel.close();
     $('#sx-install').onclick=()=>run(async()=>{
@@ -388,6 +486,10 @@
     });
     $('#sx-history').onclick=()=>run(showHistory);
     panel.showModal();
+    if(fromNotice&&notice&&dailyEnabled()){
+      $('#sx-tab-updates').click();
+      checkNow(true);
+    }
   }
   async function saved(){
     await lastChange;
@@ -456,18 +558,29 @@
     await call('view',changes);
     Object.assign(prefs,changes);
   }
-  const ready=call('init').then(reply=>{
-    data=JSON.parse(reply.days);
-    prefs=reply.prefs;
-    applyScene();
-  });
-  ready.catch(e=>{
-    const error=document.createElement('p');
-    error.textContent='日程加载失败，未覆盖原数据。'+e.message;
-    error.style.padding='32px';document.body.replaceChildren(error);
-  });
+  // A failed read is not an empty schedule. Publish a single, complete
+  // snapshot and allow a new request only after the previous one failed.
+  const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+  let failed=false;
+  function initialize(){
+    failed=false;
+    const attempt=call('init').then(reply=>{
+      const snapshot=JSON.parse(reply?.days);
+      if(!record(reply?.prefs)||!record(snapshot)||Object.entries(snapshot).some(([day,items])=>
+        !/^\d{4}-\d{2}-\d{2}$/.test(day)||!Array.isArray(items)||items.some(item=>!record(item))))
+        throw SyntaxError('本机日程响应不完整。');
+      prefs=reply.prefs;
+      applyScene();
+      data=snapshot;
+    });
+    attempt.catch(()=>{failed=true;});
+    return attempt;
+  }
+  let ready=initialize();
   window.shixi={
-    ready,read:key=>data[key]||[],keys:()=>Object.keys(data),write,settings,
+    get ready(){return ready;},
+    retryInit(){if(failed&&!data)ready=initialize();return ready;},
+    read:key=>schedule()[key]||[],keys:()=>Object.keys(schedule()),write,settings,updateBadge,
     get view(){return {zoom:prefs.zoom||100,overview:!!prefs.overview,
       sideDay:prefs.sideDay!==false,sideSplit:validSideSplit(prefs.sideSplit)?prefs.sideSplit:42};},
     setView,

@@ -1,3 +1,50 @@
+/* The update hint is local to each toolbar, with its own dismiss button. */
+.sx-notice{
+  display:inline-flex;flex:none;align-items:center;order:-1;
+  margin-right:7px;border-radius:9px;background:var(--blue-wash);color:var(--blue-ink)
+}
+.sx-notice button{height:26px;border-radius:8px}
+.sx-notice button:hover{background:#2b60df18}
+.sx-view-update{gap:4px;padding:0 6px 0 8px;font-size:12px;font-weight:550}
+.sx-hide-update{width:24px;color:var(--soft)}
+.sx-hide-update:hover{color:var(--blue-ink)}
+body:is(.dragging,.sizing,.selecting,.dividing) .sx-notice,
+body:has(dialog[open],.sub-input) .sx-notice{display:none}
+@media(max-width:420px),(min-width:641px) and (max-width:1000px){
+  .sx-notice{margin-right:3px}
+  .sx-view-update{padding:0;width:26px}
+  .sx-view-update span{display:none}
+}
+@media(min-width:641px) and (max-width:710px){
+  .toolbar:has(.sx-notice:not([hidden])){padding-inline:8px;gap:4px}
+  .toolbar:has(.sx-notice:not([hidden])) .date-open{padding-right:0}
+  .toolbar:has(.sx-notice:not([hidden])) .date-open svg{display:none}
+  .toolbar:has(.sx-notice:not([hidden])) .date-number{font-size:18px}
+  .toolbar:has(.sx-notice:not([hidden])) .segmented button{padding-inline:4px}
+}
+@media(min-width:796px) and (max-width:870px){
+  .toolbar:has(.sx-notice:not([hidden])){gap:7px;padding-inline:15px}
+  .toolbar:has(.sx-notice:not([hidden])) .date-number{font-size:21px}
+  .toolbar:has(.sx-notice:not([hidden])) .date-number small{display:block;text-align:left}
+}
+
+/* Keep the uninitialized workspace covered until the first read succeeds. */
+#sx-recovery{width:392px;box-shadow:0 0 0 1px var(--rule),0 8px 30px #1727450c}
+#sx-recovery::backdrop{background:var(--panel);backdrop-filter:none}
+.sx-recovery-body{padding:26px;line-height:1.65;user-select:text}
+.sx-recovery-body i{
+  display:grid;place-items:center;width:44px;height:44px;border-radius:13px;
+  color:var(--blue-ink);background:var(--blue-wash);margin-bottom:14px
+}
+.sx-recovery-body h2{line-height:1.4;margin-bottom:6px}
+.sx-recovery-body p{color:var(--soft)}
+.sx-recovery-body button{margin:18px 0 20px;min-width:108px}
+.sx-recovery-tip{border-top:1px solid var(--rule);padding-top:14px;font-size:12.5px}
+@media(max-width:410px){
+  .sx-recovery-body{padding:20px}
+  .sx-recovery-body button{width:100%}
+}
+
 /* Keep the tabs and feedback in place when a long history or a small window
    requires scrolling. The dialog shares the main app's typography and chrome. */
 #sx-options {
@@ -219,6 +266,10 @@ label.sx-setting{cursor:pointer}
 #sx-feed::placeholder{color:var(--dim)}
 #sx-feed:focus{outline:none;border-color:#82a3ff;box-shadow:0 0 0 3px #366bf919}
 .sx-controls{display:flex;align-items:center;justify-content:flex-end;gap:9px;margin-top:14px}
+#sx-daily{margin-top:10px}
+#sx-daily .sx-setting{padding-bottom:0;min-height:32px}
+#sx-daily .sx-setting:has(:disabled){cursor:default;color:var(--soft)}
+#sx-daily-note{margin:2px var(--space) 10px;font-size:12px;color:var(--soft)}
 #sx-release{margin-top:15px;display:flex;flex-direction:column;gap:9px}
 .sx-release-info,.sx-transfer{display:flex;align-items:center;gap:5px 8px;flex-wrap:wrap}
 .sx-release-info b{font-size:14px}
