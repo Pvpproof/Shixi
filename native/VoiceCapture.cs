@@ -10,16 +10,21 @@ namespace Shixi
     internal sealed class VoiceCapture : IDisposable
     {
         internal event Action Started;
-        internal event Action<int> Level;
+        internal event Action<int, int, int> Level; // level, quietMs, elapsedMs
         internal event Action<short[], string> Completed;
 
         private readonly object gate = new object();
         private readonly IVoiceInput source;
+        private readonly int pauseSeconds;
         private Thread worker;
         private volatile bool stop, cancelled;
 
-        internal VoiceCapture() : this(new WinMmInput()) { }
-        internal VoiceCapture(IVoiceInput input) { source = input; }
+        internal VoiceCapture(int pauseSeconds = VoicePhrase.DefaultPause) : this(new WinMmInput(), pauseSeconds) { }
+        internal VoiceCapture(IVoiceInput input, int pauseSeconds = VoicePhrase.DefaultPause)
+        {
+            source = input;
+            this.pauseSeconds = pauseSeconds;
+        }
 
         internal void Start()
         {
@@ -66,7 +71,7 @@ namespace Shixi
             string error = null;
             try
             {
-                using (var phrase = new VoicePhrase())
+                using (var phrase = new VoicePhrase(pauseSeconds))
                 {
                     using (source)
                     {
@@ -107,7 +112,7 @@ namespace Shixi
             {
                 var ready = Started;
                 if (!stop && ready != null) ready();
-                while (!stop && !phrase.Finished && timer.ElapsedMilliseconds < 20000)
+                while (!stop && !phrase.Finished && timer.ElapsedMilliseconds < Speech.VoicePacket.MaxSeconds * 1000)
                 {
                     int read = source.Read(frame);
                     long ms = timer.ElapsedMilliseconds;
@@ -116,10 +121,11 @@ namespace Shixi
                         lastData = ms;
                         phrase.Append(frame, read);
                         var meter = Level;
-                        if (!stop && meter != null && ms >= nextLevel)
+                        // Count recorded audio, not time spent opening the device or waiting on a driver.
+                        if (!stop && meter != null && (phrase.ElapsedMs >= nextLevel || phrase.Finished))
                         {
-                            nextLevel = ms + 55;
-                            meter(phrase.Level);
+                            nextLevel = phrase.ElapsedMs + 60;
+                            meter(phrase.Level, phrase.QuietMs, phrase.ElapsedMs);
                         }
                         continue;
                     }
@@ -128,9 +134,9 @@ namespace Shixi
                     lock (gate) { if (!stop) Monitor.Wait(gate, 12); }
                 }
 
-                if (stop && !cancelled && !phrase.Finished)
+                if (!cancelled && !phrase.Finished)
                 {
-                    // A manual stop may land partway through the very last frame.
+                    // Stop or the wall-clock cap may land partway through the last frame.
                     source.Finish();
                     int n;
                     while (!cancelled && !phrase.Finished && (n = source.Read(frame)) > 0)
@@ -144,13 +150,22 @@ namespace Shixi
     // Endpoint detection runs on short frames. PCM passed for inference is unfiltered.
     internal sealed class VoicePhrase : IDisposable
     {
-        internal const int Rate = 16000, Frame = Rate / 50; // 20 ms
-        private const int QuietLimit = 8 * Rate, Hangover = Rate * 3 / 2;
-        private readonly short[] pcm = new short[20 * Rate];
+        internal const int Rate = Speech.VoicePacket.SampleRate, Frame = Rate / 50; // 20 ms
+        internal const int DefaultPause = 6, LongPause = 10;
+        private const int QuietLimit = 12 * Rate;
+        private readonly int hangover;
+        private readonly short[] pcm = new short[Speech.VoicePacket.MaxSamples];
         private int size, analysed, attack, ambient, onset = -1, lastSpeech;
         private double floor = 10;
         internal bool Finished { get; private set; }
         internal int Level { get; private set; }
+        internal int QuietMs { get { return onset < 0 ? 0 : (analysed - lastSpeech) * 1000 / Rate; } }
+        internal int ElapsedMs { get { return analysed * 1000 / Rate; } }
+
+        internal VoicePhrase(int pauseSeconds = DefaultPause)
+        {
+            hangover = (pauseSeconds == 3 || pauseSeconds == LongPause ? pauseSeconds : DefaultPause) * Rate;
+        }
 
         internal void Append(short[] data, int count)
         {
@@ -163,7 +178,7 @@ namespace Shixi
                 Analyse();
                 analysed += Frame;
                 Finished = analysed == pcm.Length ||
-                    (onset < 0 ? analysed >= QuietLimit : analysed - lastSpeech >= Hangover);
+                    (onset < 0 ? analysed >= QuietLimit : analysed - lastSpeech >= hangover);
             }
         }
 

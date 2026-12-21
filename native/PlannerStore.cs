@@ -47,7 +47,7 @@ namespace Shixi
                 {
                     string version = Scalar("PRAGMA user_version");
                     if (version == "1") return;
-                    Require(version == "0", "本机日程数据库属于更新版本，请先更新时隙。");
+                    Require(version == "0", "本机日程数据库属于更新版本，请先更新时汐。");
                     Exec("CREATE TABLE days (day TEXT PRIMARY KEY NOT NULL, bytes INTEGER NOT NULL, items TEXT NOT NULL)");
                     Exec("CREATE TABLE changes (seq INTEGER PRIMARY KEY, day TEXT NOT NULL, at TEXT NOT NULL, " +
                          "bytes INTEGER NOT NULL, items TEXT NOT NULL)");
@@ -233,7 +233,7 @@ namespace Shixi
                 }
             }
             Require(doc != null && Field(doc, "format") as string == Format &&
-                Field(doc, "version") is int && (int)doc["version"] == 1, "请选择受支持的时隙 JSON 备份。");
+                Field(doc, "version") is int && (int)doc["version"] == 1, "请选择受支持的时汐 JSON 备份。");
             Stamp(Field(doc, "exportedAt") as string);
             var source = Field(doc, "days") as Map;
             var archive = Field(doc, "history") as object[];

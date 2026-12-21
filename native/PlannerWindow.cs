@@ -26,35 +26,46 @@ namespace Shixi {
         int downloadId;
         bool exitAfterDownload;
         bool closeAnyway,ready,awaitingClose,changingWindow,networkBusy;
+        bool? lastVisible;
         readonly Timer closeTimeout=new Timer{Interval=4500};
         internal PlannerWindow(PlannerStore db){
             store=db;
-            foreach(string name in new[]{"index.html","style.css","app.js","interpret.js","scenery.js","planner.js","bridge.js","options.css","recall.js","recall.css"})
+            foreach(string name in new[]{"index.html","style.css","app.js","interpret.js","scenery.js","planner.js","bridge.js","options.css","recall.js","recall.css",
+                "scenery.css","passage.js","passage.css","lake-dawn.webp","lake-day.webp","lake-dusk.webp","lake-night.webp"})
                 assets[Origin+name]=Program.Resource(name);
             publicKey=Encoding.UTF8.GetString(Program.Resource("public.xml")).TrimStart('\uFEFF').Trim();
-            Text="时隙"; BackColor=Color.White; WindowChrome.Attach(this); StartPosition=FormStartPosition.Manual;
+            Text="时汐"; BackColor=Color.White; WindowChrome.Attach(this); StartPosition=FormStartPosition.Manual;
+#if PREVIEW
+            Text+=" · 独立试用";
+            publicKey=String.Empty;
+#endif
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             AutoScaleMode=AutoScaleMode.None;
             KeyPreview=true;
             var menu=new ContextMenuStrip();
-            menu.Items.Add("打开时隙",null,delegate{RestoreWindow();});
+            menu.Items.Add("打开时汐",null,delegate{RestoreWindow();});
             menu.Items.Add("切换完整窗 / 迷你窗",null,delegate{RestoreWindow();ToggleMini();});
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出",null,delegate{TryExit();});
-            tray.ContextMenuStrip=menu;tray.Icon=Icon;tray.Text="时隙 · 日计划";
+            tray.ContextMenuStrip=menu;tray.Icon=Icon;tray.Text="时汐 · 日计划";
+#if PREVIEW
+            tray.Text=Text;
+#endif
             tray.DoubleClick+=delegate{RestoreWindow();};
             view.Dock=DockStyle.Fill;view.DefaultBackgroundColor=Color.White;
             Controls.Add(view);
+            VisibleChanged+=delegate{NotifyVisibility();};
+            Resize+=delegate{NotifyVisibility();};
             closeTimeout.Tick+=delegate{
                 closeTimeout.Stop();awaitingClose=false;
-                if(MessageBox.Show(this,"界面长时间没有回应，最近的修改可能还没有保存。仍要退出吗？","时隙",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes){
+                if(MessageBox.Show(this,"界面长时间没有回应，最近的修改可能还没有保存。仍要退出吗？","时汐",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes){
                     closeAnyway=true;Close();
                 }
             };
         }
         protected override async void OnLoad(EventArgs e){
             base.OnLoad(e);ApplyBounds();UpdateTray();
-            if(prefs.ReadFailed)MessageBox.Show(this,Preferences.ReadWarning+"\n\n"+Program.Home,"时隙设置",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            if(prefs.ReadFailed)MessageBox.Show(this,Preferences.ReadWarning+"\n\n"+Program.Home,"时汐设置",MessageBoxButtons.OK,MessageBoxIcon.Warning);
             try{
                 var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.Home,"WebView2"));
                 if(IsDisposed)return;
@@ -84,7 +95,7 @@ namespace Shixi {
                 core.ProcessFailed+=delegate(object s,CoreWebView2ProcessFailedEventArgs a){
                     if(a.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited){
                         CancelDownload();CancelVoice();ready=false;
-                        if(MessageBox.Show(this,"界面进程已停止。重新载入最近写入磁盘的日程吗？","时隙",MessageBoxButtons.YesNo)==DialogResult.Yes)core.Reload();
+                        if(MessageBox.Show(this,"界面进程已停止。重新载入最近写入磁盘的日程吗？","时汐",MessageBoxButtons.YesNo)==DialogResult.Yes)core.Reload();
                     }
                 };
                 core.Navigate(Index);
@@ -95,7 +106,7 @@ namespace Shixi {
 #if SMOKE
                 DesktopSmoke.Fail(err.ToString());closeAnyway=true;Close();
 #else
-                MessageBox.Show(this,"请检查 WebView2 运行时并重新打开时隙。\n"+err.Message,"时隙",MessageBoxButtons.OK,MessageBoxIcon.Error);
+                MessageBox.Show(this,"请检查 WebView2 运行时并重新打开时汐。\n"+err.Message,"时汐",MessageBoxButtons.OK,MessageBoxIcon.Error);
                 closeAnyway=true;Close();
 #endif
             }
@@ -107,10 +118,11 @@ namespace Shixi {
                 e.Response=view.CoreWebView2.Environment.CreateWebResourceResponse(null,403,"Forbidden","Cache-Control: no-store");
                 return;
             }
-            string mime=uri.EndsWith(".html")?"text/html":uri.EndsWith(".css")?"text/css":"text/javascript";
+            string mime=uri.EndsWith(".webp")?"image/webp":
+                (uri.EndsWith(".html")?"text/html":uri.EndsWith(".css")?"text/css":"text/javascript")+"; charset=utf-8";
             const string policy="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
             e.Response=view.CoreWebView2.Environment.CreateWebResourceResponse(new MemoryStream(bytes,false),200,"OK",
-                "Content-Type: "+mime+"; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nContent-Security-Policy: "+policy);
+                "Content-Type: "+mime+"\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nContent-Security-Policy: "+policy);
         }
         int Units(int x){return (int)Math.Round(x*DeviceDpi/96.0);}
         void Remember(){
@@ -150,12 +162,12 @@ namespace Shixi {
         }
         void PersistSettings(){
             if(prefs.ReadFailed)return;
-            try{prefs.Save();}catch(IOException e){MessageBox.Show(this,e.Message,"时隙设置");}
+            try{prefs.Save();}catch(IOException e){MessageBox.Show(this,e.Message,"时汐设置");}
         }
         void TryExit(){
             if(closeAnyway||awaitingClose)return;
             if(download!=null){exitAfterDownload=true;CancelDownload();return;}
-            if(networkBusy){MessageBox.Show(this,"当前操作结束后即可退出。","时隙");return;}
+            if(networkBusy){MessageBox.Show(this,"当前操作结束后即可退出。","时汐");return;}
             if(!ready){closeAnyway=true;Close();return;}
             awaitingClose=true;closeTimeout.Start();Post(new{op="beforeExit"});
         }
@@ -172,6 +184,13 @@ namespace Shixi {
         protected override void Dispose(bool disposing){
             if(disposing){CancelDownload();CancelVoice();tray.Visible=false;tray.Dispose();closeTimeout.Dispose();}
             base.Dispose(disposing);
+        }
+        void NotifyVisibility(){
+            if(!ready||Disposing||IsDisposed)return;
+            bool shown=Visible&&WindowState!=FormWindowState.Minimized;
+            if(lastVisible==shown)return;
+            lastVisible=shown;
+            Post(new{op="visible",visible=shown});
         }
         void Post(object message){
             if(!IsDisposed&&view.CoreWebView2!=null&&view.CoreWebView2.Source==Index)
@@ -190,8 +209,8 @@ namespace Shixi {
                 var version=offer;
                 var client=updater;
                 string size=version.Size<1048576?String.Format("{0:F1} KiB",version.Size/1024.0):String.Format("{0:F1} MiB",version.Size/1048576.0);
-                string prompt=String.Format("下载并安装时隙 {0}（{1}）？\n验证成功后将退出应用并打开安装向导。",version.Version,size);
-                if(MessageBox.Show(this,prompt,"时隙更新",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return null;
+                string prompt=String.Format("下载并安装时汐 {0}（{1}）？\n验证成功后将退出应用并打开安装向导。",version.Version,size);
+                if(MessageBox.Show(this,prompt,"时汐更新",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return null;
                 if(IsDisposed||!Visible||!ready)return null;
                 using(var stop=new System.Threading.CancellationTokenSource()){
                     download=stop;downloadId=request;
@@ -226,7 +245,7 @@ namespace Shixi {
         object GetPrefs(){
             return new {mini=prefs.Mini,pin=prefs.Pin,tray=prefs.Tray,feed=prefs.Feed??"",version=Program.Version,
                 overview=prefs.Overview,zoom=prefs.TimelineZoom>=60&&prefs.TimelineZoom<=250?prefs.TimelineZoom:100,
-                sideDay=prefs.SideDay,sideSplit=prefs.SideSplit,
+                sideDay=prefs.SideDay,sideSplit=prefs.SideSplit,scene=prefs.Scene,motion=prefs.Motion,pauseSeconds=prefs.PauseSeconds,
                 path=Program.Home,canUpdate=publicKey.Length>0};
         }
         void SetView(Dictionary<string,object> req){
@@ -257,7 +276,8 @@ namespace Shixi {
                 object result=null;
                 switch(Field(req,"op")){
                     case "init":
-                        result=new{days=store.ReadAll(),prefs=GetPrefs()};ready=true;break;
+                        result=new{days=store.ReadAll(),prefs=GetPrefs()};ready=true;
+                        lastVisible=null;NotifyVisibility();break;
                     case "save":
                         store.SaveDay(Field(req,"date"),Field(req,"items"));break;
                     case "pair":
@@ -273,15 +293,19 @@ namespace Shixi {
                         if(networkBusy)throw new InvalidOperationException("请等待当前更新操作完成。");
                         string feed=Field(req,"feed").Trim();
                         if(feed.Length>0)feed=UpdateClient.ValidateBaseUrl(feed).AbsoluteUri;
-                        prefs.SaveOptions(feed,(bool)req["pin"],(bool)req["tray"]);
+                        object motion,pause;
+                        int seconds=req.TryGetValue("pauseSeconds",out pause)?(pause is int?(int)pause:6):prefs.PauseSeconds;
+                        if(req.TryGetValue("motion",out motion)&&!(motion is bool))throw new ArgumentException("无效的动态效果设置。");
+                        prefs.SaveOptions(feed,(bool)req["pin"],(bool)req["tray"],
+                            req.ContainsKey("scene")?Field(req,"scene"):prefs.Scene,motion==null?prefs.Motion:(bool)motion,seconds);
                         UpdateTray();TopMost=prefs.Pin&&prefs.Mini;offer=null;result=GetPrefs();break;
                     case "export":
-                        using(var dlg=new SaveFileDialog{Title="导出本机日程",Filter="时隙备份 (*.json)|*.json",FileName="时隙备份-"+DateTime.Now.ToString("yyyyMMdd-HHmm")+".json",AddExtension=true,OverwritePrompt=true}){
+                        using(var dlg=new SaveFileDialog{Title="导出本机日程",Filter="时汐备份 (*.json)|*.json",FileName="时汐备份-"+DateTime.Now.ToString("yyyyMMdd-HHmm")+".json",AddExtension=true,OverwritePrompt=true}){
                             if(dlg.ShowDialog(this)==DialogResult.OK){store.Export(dlg.FileName);result=true;}
                         }
                         break;
                     case "import":
-                        using(var dlg=new OpenFileDialog{Title="选择本机日程备份",Filter="时隙备份 (*.json)|*.json",CheckFileExists=true}){
+                        using(var dlg=new OpenFileDialog{Title="选择本机日程备份",Filter="时汐备份 (*.json)|*.json",CheckFileExists=true}){
                             if(dlg.ShowDialog(this)==DialogResult.OK&&MessageBox.Show(this,"用这份备份替换全部日程？恢复前会自动备份原数据。","恢复日程",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes){
                                 int count=store.Import(dlg.FileName);result=new{count=count,days=store.ReadAll()};
                             }
@@ -310,7 +334,7 @@ namespace Shixi {
                         if(!awaitingClose)return;
                         closeTimeout.Stop();awaitingClose=false;
                         if(!(bool)req["saved"]){RestoreWindow();return;}
-                        if((bool)req["editing"]&&MessageBox.Show(this,"有尚未保存的事项或小待办。放弃修改并退出吗？","时隙",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                        if((bool)req["editing"]&&MessageBox.Show(this,"有尚未保存的事项或小待办。放弃修改并退出吗？","时汐",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                         closeAnyway=true;Close();
                         return;
                     default:throw new ArgumentException("不支持此请求。");

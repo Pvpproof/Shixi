@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-验证、上传并发布已签名的时隙更新。
+验证、上传并发布已签名的时汐更新。
 .EXAMPLE
 .\tools\SendUpdate.ps1 -ReleaseDirectory '..\发行版\0.2.1\更新站点'
 .EXAMPLE

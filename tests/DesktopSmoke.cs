@@ -4,14 +4,17 @@ using System.Windows.Forms;
 using System.IO;
 using System.Threading.Tasks;
 using System.Linq;
+#if SYNTH
 using System.Speech.Synthesis;
 using System.Speech.AudioFormat;
+#endif
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
 namespace Shixi {
     // Only compiled with SMOKE. Every simulated microphone request is routed
     // here. PCM is synthesized into memory; no input/output device is opened.
     internal sealed class TestInput : IVoiceInput {
+#if SYNTH
         int index;
         short[] data;
         public void Open(){
@@ -20,11 +23,12 @@ namespace Shixi {
                 synth.SetOutputToNull();
                 var cn=synth.GetInstalledVoices().First(x=>x.Enabled && x.VoiceInfo.Culture.Name=="zh-CN");
                 synth.SelectVoice(cn.VoiceInfo.Name);
-                synth.SetOutputToAudioStream(audio,new SpeechAudioFormatInfo(16000,AudioBitsPerSample.Sixteen,AudioChannel.Mono));
+                synth.SetOutputToAudioStream(audio,new SpeechAudioFormatInfo(VoicePhrase.Rate,AudioBitsPerSample.Sixteen,AudioChannel.Mono));
                 synth.Speak("明天下午三点半和老师通话四十五分钟");
                 synth.SetOutputToNull();
                 byte[] pcm=audio.ToArray();
-                data=new short[pcm.Length/2+32000];
+                // Feed through the longest endpoint even when no wall-clock time elapses.
+                data=new short[pcm.Length/2+(VoicePhrase.LongPause+1)*VoicePhrase.Rate];
                 Buffer.BlockCopy(pcm,0,data,0,pcm.Length);
             }
         }
@@ -33,18 +37,26 @@ namespace Shixi {
             Array.Copy(data,index,frame,0,n);
             index+=n;return n;
         }
+        public void Dispose(){if(data!=null)Array.Clear(data,0,data.Length);}
+#else
+        public void Open(){throw new InvalidOperationException("No input device in desktop smoke tests.");}
+        public int Read(short[] frame){throw new InvalidOperationException("Test input is disabled.");}
+        public void Dispose(){}
+#endif
         public void Begin(){}
         public void Finish(){}
-        public void Dispose(){if(data!=null)Array.Clear(data,0,data.Length);}
     }
     internal static class DesktopSmoke {
         static int status=1;
         static readonly string date=DateTime.Now.ToString("yyyy-MM-dd");
         static readonly string yesterday=DateTime.Now.AddDays(-1).ToString("yyyy-MM-dd");
         static readonly string tomorrow=DateTime.Now.AddDays(1).ToString("yyyy-MM-dd");
-        static bool dictated;
+        static bool dictated=false;
         internal static void Fail(string message){Console.Error.WriteLine(message);status=1;}
         internal static int Run(){
+#if SYNTH
+            SpeechTestGuard.NonInteractive();
+#endif
             var legacy=Program.Json.Deserialize<Preferences>("{\"TimelineZoom\":130,\"Overview\":true}");
             if(!legacy.SideDay||legacy.SideSplit!=42||!legacy.Overview||legacy.TimelineZoom!=130)
                 throw new InvalidDataException("Legacy view defaults failed");
@@ -116,6 +128,12 @@ namespace Shixi {
         internal static async void Observe(PlannerWindow window,WebView2 v){
             try {
                 await Until(v,"document.documentElement.dataset.ready==='true'");
+                foreach(var name in new[]{"dawn","day","dusk","night"}){
+                    await v.ExecuteScriptAsync("window.setLakeScene('"+name+"',true);window.testLake=new Image();window.testLake.src='lake-"+name+".webp'");
+                    await Until(v,"window.testLake.naturalWidth===1024 && document.querySelector('.scenery').dataset.lake==='"+name+"' && getComputedStyle(document.querySelector('.lake-plane')).backgroundImage.includes('lake-"+name+".webp')");
+                }
+                await v.ExecuteScriptAsync("delete window.testLake;window.setLakeScene('auto',true)");
+                Console.WriteLine("PASS four embedded WebP landscapes through the production WebView2 policy");
                 await Add(v,"周报草稿","14:00");await Add(v,"本机专用","");
                 await Recall(v);
                 await v.ExecuteScriptAsync("window.shixi.settings('"+date+"')");
@@ -124,7 +142,9 @@ namespace Shixi {
                 await Until(v,"document.querySelector('#sx-versions details')");
                 await v.ExecuteScriptAsync("document.getElementById('sx-close').click();window.shixi.toggleMini()");
                 await Until(v,"window.innerWidth<=640 && document.querySelector('#mini .date-number')");
+#if SYNTH
                 using(var synth=new SpeechSynthesizer())dictated=synth.GetInstalledVoices().Any(x=>x.Enabled&&x.VoiceInfo.Culture.Name=="zh-CN");
+#endif
                 if(dictated){
                     await v.ExecuteScriptAsync("document.querySelector('#mini [data-action=voice]').click()");
                     await Until(v,"document.querySelector('#draft')?.innerText.includes('和老师通话')");

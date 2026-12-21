@@ -30,12 +30,12 @@ namespace Shixi.Speech {
             using (var model = new OfflineRecognizer(config))
             using (var input = new BinaryReader(Console.OpenStandardInput())) {
                 int count = VoicePacket.ReadSampleCount(input);
-                if (count <= 0 || count > 20 * 16000) return 2;
+                if (!VoicePacket.ValidLength(count)) return 2;
                 var pcm = new float[count];
                 try {
                     for (int i = 0; i < count; i++) pcm[i] = input.ReadInt16() / 32768f;
                     using (var stream = model.CreateStream()) {
-                        stream.AcceptWaveform(16000, pcm);
+                        stream.AcceptWaveform(VoicePacket.SampleRate, pcm);
                         model.Decode(stream);
                         string words = stream.Result.Text.Trim();
                         if (words.Length == 0 || words.Length > 600) return 3;

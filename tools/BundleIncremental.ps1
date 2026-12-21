@@ -66,7 +66,10 @@ function New-ShixiIncremental {
         'installer\ComponentPlan.cs','installer\RepairSource.cs')
     $mini = if ($publishable) { "dist\ShixiUpdate-$version.exe" } else { 'build\IncrementalPreview.exe' }
     $define = if ($publishable) { '/define:INCREMENTAL' } else { '/define:INCREMENTAL;PREVIEW' }
-    Invoke-ShixiCompiler /target:winexe $define "/out:$mini" @common
+    Invoke-ShixiCompiler /target:winexe $define /out:build\ManagedSetup.exe @common
+    . .\tools\Bootstrap.ps1
+    $total = ($reused | Measure-Object -Property compressed -Sum).Sum
+    New-ShixiBootstrap -Destination $mini -Site $address.Authority -DownloadBytes $total -ForRelease $publishable
     $bytes=(Get-Item -LiteralPath $mini).Length
     if ($bytes -ge (Get-Item -LiteralPath $appZip).Length) { throw 'Incremental package is unexpectedly large.' }
     Write-Host "[build] Compact setup $mini ($bytes bytes), $($reused.Count) components reused from $($index.version)"

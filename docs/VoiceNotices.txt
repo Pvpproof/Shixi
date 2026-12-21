@@ -1,8 +1,8 @@
-时隙 · 离线语音识别组件
+时汐 · 离线语音识别组件
 Shixi · Offline speech recognition — third-party notices
 ========================================================
 
-以下列出随时隙分发的语音识别组件、模型与来源。各项许可适用于对应组件。
+以下列出随时汐分发的语音识别组件、模型与来源。各项许可适用于对应组件。
 原文可在本文件内离线查阅。下列网址供查阅源码和模型，语音识别无需访问这些网址。
 
 一、语音识别引擎
@@ -26,7 +26,7 @@ Paraformer · Apache License 2.0
 https://modelscope.cn/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8358-tensorflow1
 https://modelscope.cn/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8358-tensorflow1/resolve/v1.1.9/README.md
 
-pengzhendong 发布了从该版本转换的离线 ONNX 模型。时隙随附该仓库的
+pengzhendong 发布了从该版本转换的离线 ONNX 模型。时汐随附该仓库的
 量化模型 model.int8.onnx 和词表 tokens.txt，未修改文件内容。
 https://modelscope.cn/models/pengzhendong/offline-paraformer-zh
 https://modelscope.cn/models/pengzhendong/offline-paraformer-zh/resolve/b9be81f36bb3121ec28fa09ed64da61bf6fb7ea5/README.md

@@ -1,0 +1,71 @@
+/* A quiet edge for the dial, with the landscape kept clear on the right. */
+.lake-dawn{background-image:url("lake-dawn.webp")}
+.lake-day{background-image:url("lake-day.webp")}
+.lake-dusk{background-image:url("lake-dusk.webp")}
+.lake-night{background-image:url("lake-night.webp")}
+.scenery,.lake-sky,.lake-plane,.lake-reflections,.lake-air{
+  display:block;position:absolute;inset:0;pointer-events:none;overflow:hidden
+}
+.scenery{background:#deedfe;contain:paint}
+.lake-plane{background-size:100% 112%;background-position:50% 61%;background-repeat:no-repeat}
+.watch{--wash:230,242,255;--ink:#152f50;--label:#324a65;--tick:#1861a7}
+.watch:has([data-lake="dawn"]){--wash:255,230,205;--ink:#3e2d2a;--label:#61423b;--tick:#a14d2b}
+.watch:has([data-lake="dusk"]){--wash:255,222,204;--ink:#3b283f;--label:#593c52;--tick:#a34646}
+.watch:has([data-lake="night"]){--wash:10,28,54;--ink:#f6faff;--label:#c2d9ee;--tick:#99d4ff}
+.watch-text{position:relative;isolation:isolate;max-width:84%}
+.watch-text::before{
+  content:"";position:absolute;inset:-125px -25% -125px -1px;z-index:-1;
+  background:linear-gradient(90deg,rgba(var(--wash),.98) 0%,rgba(var(--wash),.9) 45%,rgba(var(--wash),.68) 74%,rgba(var(--wash),0) 100%)
+}
+.watch .watch-time,.watch .watch-note span{color:var(--ink)}
+.watch .watch-note{color:var(--label);text-shadow:0 1px 4px rgb(var(--wash))}
+.clock-face{display:flex;gap:10px;align-items:center}
+.watch-seconds{
+  position:relative;display:grid;place-items:center;width:29px;height:29px;
+  font-size:11px;font-weight:630;letter-spacing:.01em;color:var(--tick);line-height:1;
+  margin-top:4px;flex:none
+}
+.watch-seconds svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
+.lake-sect{stroke-dasharray:60 60;stroke-linecap:round;animation:lake-minute 60s linear infinite;animation-delay:var(--elapsed)}
+@keyframes lake-minute{from{stroke-dashoffset:60}to{stroke-dashoffset:0}}
+.lake-air{
+  inset:28% -10% 14% 24%;opacity:.66;
+  background:radial-gradient(ellipse 39% 10% at 55% 50%,#fffc 0%,#fffa 16%,#fff0 91%),
+    radial-gradient(ellipse 35% 8% at 64% 55%,#fff8 0%,#fff0 90%);
+  animation:lake-breeze 27s ease-in-out infinite alternate
+}
+@keyframes lake-breeze{from{transform:translateX(-23%);opacity:.12}to{transform:translateX(14%);opacity:.43}}
+[data-lake="night"] .lake-air{display:none}
+.lake-reflections i,.lake-star{
+  display:block;position:absolute;left:var(--x);top:var(--y);height:1px;width:var(--w);
+  background:linear-gradient(90deg,transparent,#fff9dd,transparent);border-radius:100%;
+  animation:lake-ripple var(--period) ease-in-out var(--phase) infinite alternate;
+  transform-origin:left;opacity:0
+}
+@keyframes lake-ripple{
+  0%,16%{opacity:0;transform:translateX(-4px) scaleX(.3)}
+  53%{opacity:.74;transform:translateX(2px) scaleX(.85)}
+  100%{opacity:0;transform:translateX(5px) scaleX(.56)}
+}
+.lake-star{
+  width:2px;height:2px;box-shadow:0 0 4px #bcdbffbd;background:white;
+  animation-name:lake-pulse
+}
+@keyframes lake-pulse{0%,100%{opacity:.12}58%{opacity:.9}}
+.lake-constellation{display:none}
+[data-lake="night"] .lake-constellation{display:block}
+html[data-paused] :is(.scenery *,.lake-sect){animation-play-state:paused}
+html[data-motion="off"] :is(.watch-seconds,.lake-air,.lake-reflections,.lake-constellation){display:none}
+html[data-motion="off"] .watch:hover .watch-text{transform:none}
+@media(prefers-reduced-motion:reduce){
+  .watch .watch-seconds,.watch .lake-air,.watch .lake-reflections,.watch .lake-constellation{display:none}
+  .watch:hover .watch-text{transform:none}
+}
+@media(max-width:1040px),(max-height:680px){
+  .clock-face{gap:7px}
+  .watch-seconds{width:24px;height:24px;font-size:10px}
+}
+@media(forced-colors:active){
+  .scenery,.watch-seconds,.watch-text::before{display:none}
+  .watch .watch-note{text-shadow:none}
+}

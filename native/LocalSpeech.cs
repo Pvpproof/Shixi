@@ -17,7 +17,7 @@ namespace Shixi {
             string exe = Path.Combine(home, "Shixi.Speech.exe");
             foreach(string part in new[]{"Shixi.Speech.exe","sherpa-onnx.dll","sherpa-onnx-c-api.dll",
                          "onnxruntime.dll","model.int8.onnx","tokens.txt"}) {
-                if (!File.Exists(Path.Combine(home,part))) throw new FileNotFoundException("缺少离线语音组件，请重新安装时隙。");
+                if (!File.Exists(Path.Combine(home,part))) throw new FileNotFoundException("缺少离线语音组件，请重新安装时汐。");
             }
             child = Process.Start(new ProcessStartInfo(exe) {
                 WorkingDirectory=home, UseShellExecute=false, CreateNoWindow=true,
@@ -27,8 +27,10 @@ namespace Shixi {
             child.BeginErrorReadLine(); // Drain native diagnostic output without recording it.
         }
         internal async Task<string> Decode(short[] samples) {
-            if (samples == null || samples.Length < 1 || samples.Length > 320000)
+            if (samples == null || !Speech.VoicePacket.ValidLength(samples.Length)) {
+                if (samples != null) Array.Clear(samples,0,samples.Length);
                 throw new ArgumentException("没有听清，请再试一次。");
+            }
             byte[] bytes = new byte[4 + samples.Length*2];
             try {
                 Buffer.BlockCopy(BitConverter.GetBytes(samples.Length),0,bytes,0,4);

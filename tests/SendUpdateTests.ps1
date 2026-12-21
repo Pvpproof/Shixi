@@ -62,7 +62,7 @@ try {
     $sample[1]=90
     $digest = Get-ShixiTestDigest $sample
     $stamp = "0.2.1 $digest"
-    $metadata = [ordered]@{schema='shixi.windows-x64.1';version='0.2.1';size=$sample.Length;sha256=$digest;notes='测试时隙'}
+    $metadata = [ordered]@{schema='shixi.windows-x64.1';version='0.2.1';size=$sample.Length;sha256=$digest;notes='测试时汐'}
     $envelopeBytes = New-ShixiTestEnvelope $metadata
     [IO.File]::WriteAllBytes($declared, $envelopeBytes)
     [IO.File]::WriteAllBytes($packagePath, $sample)

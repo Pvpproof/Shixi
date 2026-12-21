@@ -1,0 +1,52 @@
+/* The tag and dot share the timeline's fractional minute. Their original
+   top, hit testing and the coordinates used for dragging stay untouched. */
+#track .nowline{transform:translateY(var(--passage-y,0px))}
+
+/* An elapsed-time accent in the item's own tint. Leave the area around the
+   title, completion control and resize affordance completely clear. */
+#outline .agenda-entry.is-now>.grow,
+#mini .mini-row.is-now>.mini-slot{position:relative}
+
+#track .event.live:not(.complete,.sliver,.sizing)::after,
+#outline .agenda-entry.is-now:not(.complete)>.grow::after,
+#mini .mini-row.is-now>.mini-slot:not(.complete,.open)::after{
+  content:'';
+  position:absolute;
+  pointer-events:none;
+  inset:auto 13px 1px;
+  height:1.5px;
+  border-radius:2px;
+  background:var(--key);
+  opacity:.4;
+  transform-origin:left center;
+  transform:scaleX(var(--passage-ratio,0));
+}
+#track .event.live.micro:not(.sliver)::after{height:1px}
+#outline .agenda-entry.is-now:not(.complete)>.grow::after{inset:auto 0 -6px;opacity:.34}
+#mini .mini-row.is-now>.mini-slot:not(.complete,.open)::after{inset:auto 10px 2px}
+
+@media (prefers-reduced-motion:no-preference){
+  html:not([data-motion="off"]) #track .nowline::after{
+    content:'';
+    pointer-events:none;
+    position:absolute;
+    top:50%;
+    left:-6px;
+    width:12px;
+    height:12px;
+    border-radius:50%;
+    background:var(--hot);
+    z-index:-1;
+    animation:passage-breathe 4.8s ease-in-out infinite;
+  }
+  html[data-paused] #track .nowline::after{animation-play-state:paused}
+  html:not([data-motion="off"],[data-paused]) .nowline[data-passage-smooth],
+  html:not([data-motion="off"],[data-paused]) :is(.event.live,.mini-slot)[data-passage-smooth]::after,
+  html:not([data-motion="off"],[data-paused]) .agenda-entry.is-now[data-passage-smooth]>.grow::after{
+    transition:transform 1s linear;
+  }
+}
+@keyframes passage-breathe{
+  0%,100%{transform:translateY(-50%) scale(1);opacity:0}
+  50%{transform:translateY(-50%) scale(1.4);opacity:.16}
+}

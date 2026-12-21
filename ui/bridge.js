@@ -4,7 +4,7 @@
   const host = window.chrome?.webview;
   const panel = document.createElement('dialog');
   panel.id = 'sx-options';
-  panel.setAttribute('aria-label','时隙设置');
+  panel.setAttribute('aria-label','时汐设置');
   document.body.append(panel);
   const css = document.createElement('link');
   css.rel = 'stylesheet';
@@ -17,7 +17,7 @@
   function call(op,params={}) {
     return new Promise((resolve,reject)=>{
       const id = ++nextId;
-      if (!host) return reject(Error('请从时隙桌面程序启动。'));
+      if (!host) return reject(Error('请从时汐桌面程序启动。'));
       pending.set(id,{resolve,reject,op});
       try {host.postMessage({id,op,...params});}
       catch(err){pending.delete(id);reject(err);}
@@ -26,6 +26,10 @@
   host?.addEventListener('message',async ({data:m})=>{
     if (m.op === 'update-progress') {
       if(pending.get(m.id)?.op==='download'&&!cancelling)updateProgress(m);
+      return;
+    }
+    if (m.op === 'visible') {
+      window.dispatchEvent(new CustomEvent('shixi:visible',{detail:m.visible}));
       return;
     }
     if (m.op === 'voice') {
@@ -124,6 +128,52 @@
     for(const b of panel.querySelectorAll('button:not([data-locked]),input'))b.disabled=flag;
     panel.setAttribute('aria-busy',String(flag));
   }
+
+  const scenes=[['auto','随时间'],['dawn','晨雾'],['day','晴昼'],['dusk','晚霞'],['night','星夜']];
+  const pauses=[3,6,10];
+  const sceneOf=value=>scenes.some(([id])=>id===value)?value:'auto';
+  const pauseOf=value=>pauses.includes(value)?value:6;
+  function applyScene(){
+    prefs.scene=sceneOf(prefs.scene);
+    prefs.motion=prefs.motion!==false;
+    window.setLakeScene?.(prefs.scene,prefs.motion);
+  }
+  function bindGeneral(){
+    const general=$('#sx-general');
+    function reflect(){
+      for(const name of ['pin','tray'])$('#sx-'+name).checked=!!prefs[name];
+      $('#sx-motion').checked=prefs.motion!==false;
+      $('#sx-scene-'+sceneOf(prefs.scene)).checked=true;
+      $('#sx-pause-'+pauseOf(prefs.pauseSeconds)).checked=true;
+    }
+    reflect();
+    general.onchange=async e=>{
+      const input=e.target;
+      if(busy||!input.matches('input'))return;
+      const lake=input.name==='sx-scene'||input.id==='sx-motion';
+      const voice=input.name==='sx-pause';
+      // Never commit an edited update address from a different settings tab.
+      const changes={feed:prefs.feed,pin:$('#sx-pin').checked,tray:$('#sx-tray').checked};
+      if(lake){
+        changes.scene=$('[name=sx-scene]:checked').value;
+        changes.motion=$('#sx-motion').checked;
+      }
+      if(voice)changes.pauseSeconds=Number(input.value);
+      try{
+        setBusy(true);
+        prefs=await call('prefs',changes);
+        if(lake)applyScene();
+        $('#sx-release').hidden=true;
+        showStatus(lake?'时间背景已保存。':voice?'停顿时长已保存。':'窗口偏好已保存。');
+      }catch(err){showStatus(err.message,true);}
+      finally{
+        reflect();
+        setBusy(false);
+        const focus=input.type==='radio'?$('input[name="'+input.name+'"]:checked'):input;
+        focus.focus({preventScroll:true});
+      }
+    };
+  }
   const shortcuts = [
     ['快速记录','N'],['语音记事','V'],['新建并选时间','Ctrl + N'],['搜索日程','Ctrl + K'],
     ['回到今天','T'],['全天总览','A'],['撤销','Ctrl + Z'],['重做','Ctrl + Y']
@@ -135,6 +185,14 @@
         aria-selected="${i===0}" tabindex="${i===0?0:-1}" ${i===0?'autofocus':''}>${label}</button>`).join('');
     const keys = shortcuts.map(([label,key]) =>
       `<div><span>${label}</span><kbd>${key}</kbd></div>`).join('');
+
+    const skies = scenes.map(([id,label]) =>
+      `<label><input type="radio" name="sx-scene" id="sx-scene-${id}" value="${id}">
+        <span aria-hidden="true" class="sx-sky-thumb ${id==='auto'?'sx-sky-auto':'lake-'+id}"></span>
+        <span>${label}</span></label>`).join('');
+    const delays = pauses.map(n =>
+      `<label><input type="radio" name="sx-pause" id="sx-pause-${n}" value="${n}">
+        <span>${n} 秒</span></label>`).join('');
     return `<header class="sx-head">
       <h2>设置</h2><span id="sx-ver"></span>
       <button id="sx-close" type="button" title="关闭" aria-label="关闭">
@@ -149,10 +207,19 @@
           <label class="sx-setting"><span>迷你窗始终置顶</span><input type="checkbox" role="switch" id="sx-pin"></label>
           <label class="sx-setting"><span>关闭窗口时保留在系统托盘</span><input type="checkbox" role="switch" id="sx-tray"></label>
         </div>
+        <h3 id="sx-sky-title">时间背景</h3>
+        <div class="sx-group sx-landscape">
+          <div class="sx-skies" role="radiogroup" aria-labelledby="sx-sky-title">${skies}</div>
+          <label class="sx-setting"><span>动态效果 <small>遵循系统的减少动画设置</small></span>
+            <input type="checkbox" role="switch" id="sx-motion"></label>
+        </div>
         <h3>语音记事</h3>
         <div class="sx-group sx-speech">
-          <p>按 V 或点麦克风，停顿约 1.5 秒自动结束。</p>
-          <p>本机识别普通话，最长 20 秒，不保存录音。</p>
+          <div class="sx-setting"><span id="sx-pause-title">停顿后自动结束</span>
+            <div class="sx-delays" role="radiogroup" aria-labelledby="sx-pause-title">${delays}</div>
+          </div>
+          <p>按 V 或点麦克风后，12 秒内开始说话，最长可录 45 秒。</p>
+          <p>按 Enter 或点停止可提前结束。本机识别普通话，不保存录音。</p>
         </div>
         <h3>快捷键</h3>
         <div class="sx-group sx-keys" tabindex="0" role="group" aria-label="快捷键">${keys}</div>
@@ -243,22 +310,11 @@
     selectedDate=dateKey||document.querySelector('[data-date-key]')?.dataset.dateKey||today();
     panel.innerHTML=optionsView();
     bindTabs();
-    $('#sx-ver').textContent='时隙 '+prefs.version;
-    $('#sx-pin').checked=prefs.pin;
-    $('#sx-tray').checked=prefs.tray;
+    $('#sx-ver').textContent='时汐 '+prefs.version;
+    bindGeneral();
     $('#sx-feed').value=prefs.feed;
     $('#sx-history').textContent='查看 '+selectedDate+' 的修改记录';
     $('#sx-close').onclick=()=>panel.close();
-    for (const name of ['pin','tray']){
-      $('#sx-'+name).onchange=async()=>{
-        try{
-          setBusy(true);
-          prefs=await call('prefs',{feed:prefs.feed,pin:$('#sx-pin').checked,tray:$('#sx-tray').checked});
-          $('#sx-release').hidden=true;showStatus('窗口偏好已保存。');
-        }catch(e){$('#sx-'+name).checked=prefs[name];showStatus(e.message,true);}
-        finally{setBusy(false);}
-      };
-    }
     $('#sx-feed').oninput=()=>{$('#sx-release').hidden=true;showStatus('地址修改后请点「保存地址」。');};
     $('#sx-set').onclick=()=>run(async()=>{await commitPrefs();showStatus(prefs.feed?'已保存更新地址。':'已关闭更新源。');});
     $('#sx-check').onclick=()=>run(async()=>{
@@ -367,7 +423,11 @@
     await call('view',changes);
     Object.assign(prefs,changes);
   }
-  const ready=call('init').then(reply=>{data=JSON.parse(reply.days);prefs=reply.prefs;});
+  const ready=call('init').then(reply=>{
+    data=JSON.parse(reply.days);
+    prefs=reply.prefs;
+    applyScene();
+  });
   ready.catch(e=>{
     const error=document.createElement('p');
     error.textContent='日程加载失败，未覆盖原数据。'+e.message;
@@ -379,6 +439,7 @@
       sideDay:prefs.sideDay!==false,sideSplit:validSideSplit(prefs.sideSplit)?prefs.sideSplit:42};},
     setView,
     voice:(action,session)=>call('voice-'+action,{session}),
+    get pauseSeconds(){return pauseOf(prefs.pauseSeconds);},
     get open(){return panel.open;},
     async toggleMini(){try{prefs=await call('mini');}catch(e){alert(e.message);}}
   };

@@ -44,11 +44,11 @@ namespace Shixi
         {
             using (var p = new VoicePhrase())
             {
-                var noise = Noise(399, 3000, 100);
+                var noise = Noise(599, 3000, 100);
                 p.Append(noise, noise.Length);
-                Check(!p.Finished, "early timeout");
+                Check(!p.Finished && p.QuietMs == 0 && p.ElapsedMs == 11980, "early timeout");
                 p.Append(noise, F);
-                Check(p.Finished && p.Slice() == null, "DC offset and fan noise");
+                Check(p.Finished && p.QuietMs == 0 && p.ElapsedMs == 12000 && p.Slice() == null, "12-second initial wait");
             }
             using (var p = new VoicePhrase())
             {
@@ -59,7 +59,7 @@ namespace Shixi
                 Check(p.Slice() == null, "delayed background noise");
                 var utterance = Tone(60, 1700);
                 p.Append(utterance, utterance.Length);
-                var louderFan = Noise(90, 0, 620);
+                var louderFan = Noise(310, 0, 620);
                 p.Append(louderFan, louderFan.Length);
                 Check(p.Finished, "background gain change");
                 Same(p.Slice(), 20 * F, utterance);
@@ -77,7 +77,7 @@ namespace Shixi
             }
             using (var p = new VoicePhrase())
             {
-                var hum = new short[400 * F];
+                var hum = new short[600 * F];
                 for (int i = 0; i < hum.Length; ++i)
                     hum[i] = (short)(850 * Math.Sin(2 * Math.PI * i * 50 / VoicePhrase.Rate));
                 p.Append(hum, hum.Length);
@@ -87,36 +87,47 @@ namespace Shixi
             {
                 var tap = Tone(3, 28000);
                 p.Append(tap, tap.Length);
-                p.Append(new short[400 * F], 400 * F);
+                p.Append(new short[600 * F], 600 * F);
                 Check(p.Finished && p.Slice() == null, "single click");
             }
             using (var p = new VoicePhrase())
             {
-                var pause = new short[100 * F];
+                var pause = new short[300 * F];
                 var quiet = Tone(30, 130);
                 var speech = Tone(45, 26000);
-                p.Append(pause, pause.Length);
+                p.Append(pause, 100 * F);
                 p.Append(quiet, quiet.Length);
                 int low = p.Level;
-                p.Append(pause, 74 * F);
-                Check(!p.Finished && p.Level == 0, "short pause kept");
+                p.Append(pause, 250 * F);
+                Check(!p.Finished && p.Level == 0 && p.QuietMs == 5000, "5-second pause kept");
                 p.Append(speech, speech.Length);
-                Check(p.Level > low && low > 0 && p.Level <= 100, "meter");
-                p.Append(pause, 74 * F);
-                Check(!p.Finished, "early endpoint");
+                Check(p.Level > low && low > 0 && p.Level <= 100 && p.QuietMs == 0, "resumed speech");
+                p.Append(pause, 299 * F);
+                Check(!p.Finished && p.QuietMs == 5980, "early endpoint");
                 p.Append(pause, F);
-                Check(p.Finished, "endpoint after 1.5 seconds");
+                Check(p.Finished && p.QuietMs == 6000, "default endpoint");
                 var result = p.Slice();
-                Check(result.Length == (20 + 30 + 74 + 45 + 20) * F, "padding");
+                Check(result.Length == (20 + 30 + 250 + 45 + 20) * F, "padding");
                 Same(result, 20 * F, quiet);
-                Same(result, (20 + 30 + 74) * F, speech);
+                Same(result, (20 + 30 + 250) * F, speech);
             }
             using (var p = new VoicePhrase())
             {
-                var speech = Tone(1002, 3000);
+                var speech = Tone(2252, 3000);
                 p.Append(speech, speech.Length);
                 p.Append(speech, F);
-                Check(p.Finished && p.Slice().Length == 20 * VoicePhrase.Rate, "hard duration cap");
+                Check(p.Finished && p.ElapsedMs == 45000 && p.Slice().Length == 45 * VoicePhrase.Rate, "hard duration cap");
+            }
+            foreach (int seconds in new[] { 3, 6, 10, 0, 7, Int32.MaxValue })
+            using (var p = new VoicePhrase(seconds))
+            {
+                int expected = seconds == 3 || seconds == 10 ? seconds : 6;
+                p.Append(Tone(10, 2000), 10 * F);
+                var silence = new short[expected * VoicePhrase.Rate];
+                p.Append(silence, silence.Length - F);
+                Check(!p.Finished && p.QuietMs == expected * 1000 - 20, "early configurable endpoint");
+                p.Append(silence, F);
+                Check(p.Finished && p.QuietMs == expected * 1000, "configurable endpoint");
             }
             using (var p = new VoicePhrase())
             {
@@ -178,12 +189,14 @@ namespace Shixi
             foreach (bool silent in new[] { false, true })
             {
                 var input = new Fixture();
-                if (silent) input.Pcm = new short[400 * F];
-                else Array.Resize(ref input.Pcm, 95 * F);
+                if (silent) input.Pcm = new short[600 * F];
+                else Array.Resize(ref input.Pcm, 320 * F);
                 using (var done = new ManualResetEvent(false))
                 using (var capture = new VoiceCapture(input))
                 {
                     bool accepted = false;
+                    int quietMs = -1, elapsedMs = -1;
+                    capture.Level += (level, quiet, elapsed) => { quietMs = quiet; elapsedMs = elapsed; };
                     capture.Completed += delegate(short[] pcm, string error)
                     {
                         accepted = silent ? pcm == null && !string.IsNullOrEmpty(error)
@@ -194,7 +207,26 @@ namespace Shixi
                     capture.Start();
                     Wait(done);
                     Check(accepted && input.Closed && !input.Ended, "automatic stop");
+                    Check(quietMs == (silent ? 0 : 6000) && elapsedMs == (silent ? 12000 : 6400), "volume timing");
                 }
+            }
+            // Stop during a long pause should trim immediately and keep the first part.
+            var thinking = new Fixture();
+            Array.Resize(ref thinking.Pcm, 470 * F);
+            using (var done = new ManualResetEvent(false))
+            using (var capture = new VoiceCapture(thinking, 10))
+            {
+                bool accepted = false;
+                capture.Completed += (pcm, error) =>
+                {
+                    accepted = pcm != null && pcm.Length == 40 * F && error == null;
+                    done.Set();
+                };
+                capture.Start();
+                Wait(thinking.Awaiting);
+                capture.Stop();
+                Wait(done);
+                Check(accepted && thinking.Ended && thinking.Closed, "manual stop after 9-second pause");
             }
             var fixture = new Fixture();
             int completed = 0, meters = 0;
@@ -204,7 +236,7 @@ namespace Shixi
             using (var capture = new VoiceCapture(fixture))
             {
                 capture.Started += delegate { started = fixture.BeginCalled; };
-                capture.Level += delegate(int n) { if (started && n > 0 && n <= 100) ++meters; };
+                capture.Level += (n, quiet, elapsed) => { if (started && n > 0 && n <= 100 && quiet == 0 && elapsed > 0) ++meters; };
                 capture.Completed += delegate(short[] pcm, string error)
                 {
                     ++completed;

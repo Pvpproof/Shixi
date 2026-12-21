@@ -10,8 +10,8 @@ namespace Shixi {
         bool decoding;
         [DllImport("user32.dll")]
         static extern IntPtr GetForegroundWindow();
-        void VoiceMessage(string phase, string text = "", int level = 0) {
-            Post(new {op="voice", session=utterance, phase, text, level});
+        void VoiceMessage(string phase, string text = "", int level = 0, int quietMs = 0, int elapsedMs = 0) {
+            Post(new {op="voice", session=utterance, phase, text, level, quietMs, elapsedMs});
         }
         void StartVoice(int session) {
             // A WebView2 child may have focus in a different process.
@@ -20,18 +20,18 @@ namespace Shixi {
                 || GetForegroundWindow()!=Handle
 #endif
             )
-                throw new InvalidOperationException("请先切回时隙，再点麦克风。");
+                throw new InvalidOperationException("请先切回时汐，再点麦克风。");
             if (recording!=null) throw new InvalidOperationException("上一条语音仍在处理中。");
             try {
                 utterance=session;
                 speech=new LocalSpeech();
 #if SMOKE
-                var source=recording=new VoiceCapture(new TestInput());
+                var source=recording=new VoiceCapture(new TestInput(),prefs.PauseSeconds);
 #else
-                var source=recording=new VoiceCapture();
+                var source=recording=new VoiceCapture(prefs.PauseSeconds);
 #endif
                 source.Started+=()=>QueueVoice(source,()=>VoiceMessage("listening"));
-                source.Level+=value=>QueueVoice(source,()=>VoiceMessage("volume","",value));
+                source.Level+=(value,quietMs,elapsedMs)=>QueueVoice(source,()=>VoiceMessage("volume","",value,quietMs,elapsedMs));
                 source.Completed+=(buffer,error)=>QueueVoice(source,()=>Recognize(buffer,error),buffer);
                 source.Start();
             } catch (Exception) {
@@ -69,7 +69,7 @@ namespace Shixi {
             }
         }
         void CancelVoice(bool notify=false) {
-            if (notify && recording!=null) VoiceMessage("error","已停止录音。回到时隙后，可再说一次。");
+            if (notify && recording!=null) VoiceMessage("error","已停止录音。回到时汐后，可再说一次。");
             var old=recording;
             recording=null;decoding=false;
             if(old!=null)old.Dispose();

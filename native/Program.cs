@@ -11,9 +11,15 @@ using System.Globalization;
 
 namespace Shixi {
     internal static class Program {
+#if PREVIEW
+        internal const string Instance=@"Local\Shixi.Preview.1.0";
+        const string DataFolder="Shixi.Preview";
+#else
         internal const string Instance=@"Local\Shixi.Planner.1.0";
+        const string DataFolder="Shixi";
+#endif
         internal static string Version { get {return Assembly.GetExecutingAssembly().GetName().Version.ToString(3);} }
-        internal static string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Shixi");
+        internal static string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),DataFolder);
         internal static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=64*1024*1024,RecursionLimit=48};
         internal static byte[] Resource(string name) {
             using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(name)){
@@ -43,7 +49,7 @@ namespace Shixi {
                     }
                     return 0;
                 } catch (Exception e) {
-                    MessageBox.Show("无法启动时隙，请确认本机数据目录可读写，并已安装 Microsoft Edge WebView2 运行时。\n\n"+e.Message,"时隙",MessageBoxButtons.OK,MessageBoxIcon.Error);
+                    MessageBox.Show("无法启动时汐，请确认本机数据目录可读写，并已安装 Microsoft Edge WebView2 运行时。\n\n"+e.Message,"时汐",MessageBoxButtons.OK,MessageBoxIcon.Error);
                     return 1;
                 }
             }
@@ -64,29 +70,55 @@ namespace Shixi {
             get{return sideSplit;}
             set{sideSplit=ValidSideSplit(value)?value:42;}
         }
-        public Preferences(){SideDay=true;}
+        private string scene="auto";
+        public string Scene {
+            get{return scene;}
+            set{scene=ValidScene(value)?value:"auto";}
+        }
+        public bool Motion {get;set;}
+        private int pauseSeconds=6;
+        public int PauseSeconds {
+            get{return pauseSeconds;}
+            set{pauseSeconds=value==3||value==6||value==10?value:6;}
+        }
+        private static bool ValidScene(string value){
+            return value=="auto"||value=="dawn"||value=="day"||value=="dusk"||value=="night";
+        }
+        public Preferences(){SideDay=true;Motion=true;}
         internal static bool ValidSideSplit(int value){return value==0||(value>=20&&value<=80);}
         public int[] WideBounds {get;set;}
         public int[] SlimBounds {get;set;}
         public string Feed {get;set;}
         private static string FileName { get{return Path.Combine(Program.Home,"preferences.json");} }
         internal bool ReadFailed {get;private set;}
-        internal const string ReadWarning="无法读取 preferences.json，已保留原文件。本次使用默认设置，设置修改不会保存。请检查文件后重新打开时隙。";
+        internal const string ReadWarning="无法读取 preferences.json，已保留原文件。本次使用默认设置，设置修改不会保存。请检查文件后重新打开时汐。";
         public static Preferences Read(){
             try{
-                var parsed=Program.Json.Deserialize<Preferences>(File.ReadAllText(FileName));
-                if(parsed!=null)return parsed;
+                var fields=Program.Json.DeserializeObject(File.ReadAllText(FileName)) as Dictionary<string,object>;
+                if(fields!=null){
+                    // Ignore malformed values for optional controls without losing window or update preferences.
+                    object value;
+                    if(fields.TryGetValue("Scene",out value)&&!(value is string))fields.Remove("Scene");
+                    if(fields.TryGetValue("Motion",out value)&&!(value is bool))fields.Remove("Motion");
+                    if(fields.TryGetValue("PauseSeconds",out value)&&!(value is int))fields.Remove("PauseSeconds");
+                    return Program.Json.ConvertToType<Preferences>(fields);
+                }
             }catch(FileNotFoundException){return new Preferences();}
             catch(DirectoryNotFoundException){return new Preferences();}
             catch(Exception){} // Keep the schedule accessible even if settings are locked or unreadable.
             return new Preferences{ReadFailed=true};
         }
-        internal void SaveOptions(string feed,bool pin,bool tray){
-            string oldFeed=Feed;
-            bool oldPin=Pin,oldTray=Tray;
+        internal void SaveOptions(string feed,bool pin,bool tray,string background=null,bool? motion=null,int? pause=null){
+            if(background!=null&&!ValidScene(background))throw new ArgumentException("无效的时间背景。");
+            string oldFeed=Feed,oldScene=Scene;
+            bool oldPin=Pin,oldTray=Tray,oldMotion=Motion;
+            int oldPause=PauseSeconds;
             Feed=feed;Pin=pin;Tray=tray;
+            if(background!=null)Scene=background;
+            if(motion.HasValue)Motion=motion.Value;
+            if(pause.HasValue)PauseSeconds=pause.Value;
             try{Save();}
-            catch{Feed=oldFeed;Pin=oldPin;Tray=oldTray;throw;}
+            catch{Feed=oldFeed;Pin=oldPin;Tray=oldTray;Scene=oldScene;Motion=oldMotion;PauseSeconds=oldPause;throw;}
         }
         public void Save(){
             if(ReadFailed)throw new InvalidOperationException(ReadWarning);

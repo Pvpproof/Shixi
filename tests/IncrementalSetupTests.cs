@@ -42,11 +42,57 @@ namespace Shixi.Setup {
             try{run();}catch(T){CheckNoTemp();return;}
             throw new Exception("Expected "+typeof(T).Name);
         }
-        static void ProgressInstall(Func<string,bool> approve){
+        static void ProgressInstall(Func<string,bool> approve,InstallOffer offer=null){
             int last=-1;
-            Install(n=>{Require(n>=last&&n<=100,"Progress outside expected range.");last=n;},approve);
+            Install(n=>{Require(n>=last&&n<=100,"Progress outside expected range.");last=n;},approve,null,CancellationToken.None,offer);
             Require(last==100,"Incomplete progress.");
         }
+        static InstallOffer Launch(string marker,params string[] args){
+            Environment.SetEnvironmentVariable(InstallOffer.Marker,marker);
+            try{return new InstallOffer(args);}
+            finally{Require(Environment.GetEnvironmentVariable(InstallOffer.Marker)==null,"Launcher marker leaked.");}
+        }
+
+        static InstallOffer CheckFreshOffer(ComponentPlan.Index index){
+            const string confirmed="/setup-confirmed";
+            var manual=Launch(null);
+            Require(!manual.Update&&!manual.AutoStart&&manual.Source==new Uri(index.baseUrl).Authority,
+                "Fresh installation must disclose its fixed download origin and wait for the button.");
+            string size=String.Format("{0:0.#} MiB",index.files.Sum(b=>(long)b.compressed)/1048576.0);
+            Require(manual.Detail.Contains(size),"Fresh size was not computed from the compressed ranges.");
+            Require(!Launch(null,confirmed).AutoStart&&!Launch("1").AutoStart&&!Launch("true",confirmed).AutoStart,
+                "Missing or wrong marker bypassed the install button.");
+            Fails<ArgumentException>(()=>Launch("1",confirmed,"https://example.invalid/"));
+            Fails<ArgumentException>(()=>Launch("1","/setup-confirmed=1"));
+            var first=Launch("1",confirmed);
+            Require(first.AutoStart&&!first.Update&&first.Source==manual.Source&&first.Detail==manual.Detail,
+                "Preconfirmed setup did not use the same fresh install offer.");
+            Require(!new InstallOffer(new[]{confirmed}).AutoStart,"Consumed a preconfirmation twice.");
+            Fails<OperationCanceledException>(()=>Install(delegate{}));
+            using(var cancel=new CancellationTokenSource()){
+                int calls=0;
+                ComponentPlan.TestFetch=(address,length,offset,count,output,progress,token)=>{
+                    Require(address.Authority==manual.Source,"Wrong first-install host.");
+                    calls++;cancel.Cancel();token.ThrowIfCancellationRequested();
+                };
+                Fails<OperationCanceledException>(()=>Install(delegate{},text=>{throw new Exception("Duplicate confirmation.");},null,cancel.Token,manual));
+                Require(calls==1&&!Directory.EnumerateFileSystemEntries(Root).Any(),"Cancelled fresh install left files.");
+            }
+            return first;
+        }
+
+        static void CheckRuntimeProbe(){
+            const string suffix=@"\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+            const string machine=@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node"+suffix;
+            const string user=@"HKEY_CURRENT_USER\Software"+suffix;
+            Require(HasRuntime(key=>key==machine?"120.0.1.4":null)&&
+                    HasRuntime(key=>key==user?"120.0.1.4":null),"A WebView2 install scope was ignored.");
+            Require(!HasRuntime(key=>key==machine?"0.0.0.0":"")&&!HasRuntime(key=>null)&&
+                    !HasRuntime(key=>"invalid"),"Missing or invalid WebView2 runtime accepted.");
+            Require(HasRuntime(key=>{if(key==machine)throw new UnauthorizedAccessException();return "0.0.0.1";}),
+                "Could not read the other scope when a registry key was inaccessible.");
+        }
+
         static ComponentPlan.Index LoadIndex(){
             using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("reuse.json"))
             using(var reader=new StreamReader(stream))return new JavaScriptSerializer().Deserialize<ComponentPlan.Index>(reader.ReadToEnd());
@@ -74,8 +120,17 @@ namespace Shixi.Setup {
             Directory.CreateDirectory(Root);
             try{
                 int calls=0;
+                CheckRuntimeProbe();
+                var fresh=CheckFreshOffer(index);
                 ComponentPlan.TestFetch=delegate{throw new Exception("Unexpected repair request.");};
+                Seed(old,RemoveName);
+                var partial=Launch("1","/setup-confirmed");
+                Require(partial.Update&&!partial.AutoStart&&partial.Source==null,"Missing app EXE converted an update to a fresh install.");
                 foreach(string name in Files)Seed(old,name);
+                var update=Launch("1","/setup-confirmed");
+                Require(update.Update&&!update.AutoStart&&update.Source==null,"Preconfirmed update started automatically.");
+                Fails<InvalidOperationException>(()=>ProgressInstall(null,fresh));
+                Console.WriteLine("PASS offline WebView2 probe, fresh download disclosure, single-use handoff, cancellation and stale-state guard");
                 string database=Path.Combine(Fixture,"planner.sqlite3"),prefs=Path.Combine(Fixture,"preferences.json"),other=Path.Combine(Root,"keep.txt");
                 File.WriteAllText(database,"private");File.WriteAllText(prefs,"prefs");File.WriteAllText(other,"other");
                 var oldVersion=AssemblyName.GetAssemblyName(MainFile).Version;
@@ -95,7 +150,7 @@ namespace Shixi.Setup {
                 Fails<IOException>(()=>Install(n=>{if(n==99)throw new IOException("Interrupted after replacements.");}));
                 preserved();
                 // Holding the model read-only prevents any replace or write during upgrade.
-                using(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read))ProgressInstall(null);
+                using(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read))ProgressInstall(null,update);
                 Require(File.GetLastWriteTimeUtc(path)==stamp,"Unchanged model was rewritten.");
                 Compare(target);
                 Console.WriteLine("PASS incremental {0} -> {1}, same 14 files as offline ZIP, no network, unchanged model, cancellation and rollback",
@@ -109,7 +164,7 @@ namespace Shixi.Setup {
                     prompt=true;
                     Require(text.Contains(new Uri(index.baseUrl).Authority)&&text.Contains("1 个组件")&&!text.Contains("包括离线语音模型"),"Wrong consent message.");
                     return false;
-                }));
+                },null,CancellationToken.None,update));
                 Require(prompt&&FileDigest(tiny)==bad,"Decline changed the installation.");
                 ComponentPlan.TestFetch=(url,length,offset,count,output,progress,token)=>{
                     Require(offset==small.offset&&count==small.compressed,"Unrequested range.");
@@ -160,7 +215,8 @@ namespace Shixi.Setup {
                     Uninstall();
                     File.Delete(other);
                     requested.Clear();
-                    ProgressInstall(s=>true);
+                    Fails<InvalidOperationException>(()=>ProgressInstall(null,update));
+                    ProgressInstall(text=>{throw new Exception("Unexpected second download prompt.");},fresh);
                     Require(requested.Count==index.files.Length&&requested.Distinct().Count()==requested.Count,"Duplicate fresh repair requests.");
                     Compare(target);
                     Console.WriteLine("PASS fresh compact installation using {0} approved ranges",requested.Count);

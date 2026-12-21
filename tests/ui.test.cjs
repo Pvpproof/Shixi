@@ -91,6 +91,20 @@ async function run(){
     await action('new');await show('editor');await key('Escape');
     await action('voice');
     assert.equal(await l('#listening').innerText(),'正在听');
+    const volume=(quietMs,elapsedMs)=>p.evaluate(values=>window.synth.send({
+      op:'voice',session:window.synth.voice,phase:'volume',level:12,...values
+    }),{quietMs,elapsedMs});
+    const hint=()=>l('#voiceHint').innerText();
+    assert.match(await hint(),/停顿 6 秒/);
+    await volume(1500,2400);
+    assert.match(await hint(),/停顿 6 秒/);
+    await volume(4100,5100);
+    assert.match(await hint(),/2 秒后结束/);
+    await volume(0,5300);
+    assert.match(await hint(),/停顿 6 秒/);
+    await volume(0,43400);
+    assert.match(await hint(),/还可录 2 秒/);
+    assert.equal(await l('#stopVoice').isEnabled(),true);
     await p.evaluate(()=>{for(let i=0;i<37;i++)window.synth.send({op:'voice',session:window.synth.voice,phase:'volume',level:Math.abs(61*Math.sin(i*.4)*Math.sin(i*1.3))})});
     await show('voice');
     await key('Escape');

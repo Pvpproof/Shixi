@@ -13,15 +13,15 @@ internal static class PreferencesTests {
    Program.Home=home;
    string path=Path.Combine(home,"preferences.json");
    string old="{\"Tray\":false,\"Pin\":true,\"Feed\":\"https://reserved.example.invalid/updates/\"}";
-   var empty=Preferences.Read(); Check(!empty.ReadFailed&&empty.SideDay&&empty.SideSplit==42,"new");
+   var empty=Preferences.Read(); Check(!empty.ReadFailed&&empty.SideDay&&empty.SideSplit==42&&empty.Scene=="auto"&&empty.Motion&&empty.PauseSeconds==6,"new");
    empty.Save();Check(File.Exists(path),"create");
    File.WriteAllText(path,old);
-   var orig=Preferences.Read();Check(!orig.ReadFailed&&orig.Pin&&!orig.Tray&&orig.Feed=="https://reserved.example.invalid/updates/"&&orig.SideDay&&orig.SideSplit==42,"0.2.0");
+   var orig=Preferences.Read();Check(!orig.ReadFailed&&orig.Pin&&!orig.Tray&&orig.Feed=="https://reserved.example.invalid/updates/"&&orig.SideDay&&orig.SideSplit==42&&orig.Scene=="auto"&&orig.Motion&&orig.PauseSeconds==6,"0.2.0");
    Preferences locked;
    using(var hold=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
        locked=Preferences.Read();Check(locked.ReadFailed,"read lock");
-       Reject(()=>orig.SaveOptions("changed",false,true));
-       Check(orig.Pin&&!orig.Tray&&orig.Feed=="https://reserved.example.invalid/updates/","rollback");
+       Reject(()=>orig.SaveOptions("changed",false,true,"night",false,10));
+       Check(orig.Pin&&!orig.Tray&&orig.Feed=="https://reserved.example.invalid/updates/"&&orig.Scene=="auto"&&orig.Motion&&orig.PauseSeconds==6,"rollback");
    }
    Reject(()=>locked.Save());
    Reject(()=>locked.SaveOptions("x",true,true));
@@ -37,6 +37,32 @@ internal static class PreferencesTests {
    var saved=Preferences.Read();
    Check(!saved.ReadFailed&&!saved.Pin&&saved.Tray&&saved.SideSplit==0&&!saved.SideDay&&saved.TimelineZoom==160&&saved.Feed=="https://example.invalid/test/","successful commit");
    Check(!File.ReadAllText(path).Contains("ReadFailed"),"no transient fields");
+   foreach(string scene in new[]{"dawn","day","dusk","night","auto"}){
+     saved.SaveOptions(saved.Feed,false,true,scene,false);
+     var changed=Preferences.Read();
+     Check(changed.Scene==scene&&!changed.Motion&&!changed.ReadFailed,"scene persisted");
+     changed.SaveOptions(changed.Feed,true,false);
+     var after=Preferences.Read();
+     Check(after.Scene==scene&&!after.Motion&&after.Pin&&!after.Tray,"unrelated changes preserve scene");
+   }
+   foreach(int value in new[]{3,10,6,8,0,-1}){
+     saved.SaveOptions(saved.Feed,false,true,"auto",false,value);
+     var stored=Preferences.Read();
+     int expected=value==3||value==10?value:6;
+     Check(stored.PauseSeconds==expected&&!stored.ReadFailed,"voice pause");
+     stored.SaveOptions(stored.Feed,true,false);
+     Check(Preferences.Read().PauseSeconds==expected,"voice pause not reset");
+   }
+   string before=File.ReadAllText(path);
+   try{saved.SaveOptions("invalid",true,false,"unknown",true);throw new Exception("invalid scene saved");}
+   catch(ArgumentException){Check(File.ReadAllText(path)==before&&saved.Scene=="auto"&&!saved.Motion,"rejected scene");}
+   File.WriteAllText(path,"{\"Pin\":true,\"Scene\":\"unknown\",\"Motion\":false}");
+   var fallback=Preferences.Read();
+   Check(!fallback.ReadFailed&&fallback.Scene=="auto"&&!fallback.Motion&&fallback.Pin,"unknown scene fallback");
+   File.WriteAllText(path,"{\"Tray\":true,\"Scene\":[],\"Motion\":null,\"PauseSeconds\":\"x\",\"WideBounds\":[20,30,900,500]}");
+   fallback=Preferences.Read();
+   Check(!fallback.ReadFailed&&fallback.Scene=="auto"&&fallback.Motion&&fallback.PauseSeconds==6&&fallback.Tray&&
+       fallback.WideBounds.Length==4&&fallback.WideBounds[2]==900,"bad optional controls preserve other settings");
    foreach(string invalid in new[]{"", "null", "{broken", "{\"Tray\":true,\"SideSplit\":{"}){
      File.WriteAllText(path,invalid);var fail=Preferences.Read();
      Check(fail.ReadFailed,"malformed");Reject(()=>fail.Save());

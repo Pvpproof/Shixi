@@ -265,7 +265,7 @@ function clock(){
   return `<button class="watch" data-action="${action}" title="${action==='locate'?'定位到「'+esc(status)+'」':'回到现在'}">
     ${window.scenery(now)}
     <span class="watch-text">
-      <span class="watch-time mono">${day?fmt(now):shortDay(date)}</span>
+      <span class="clock-face"><span class="watch-time mono">${day?fmt(now):shortDay(date)}</span>${day?window.lakeSeconds():''}</span>
       <span class="watch-note cut ${firstLine?'':'solo'}">${esc(firstLine)}<span>${esc(status)}</span></span>
     </span></button>`;
 }
@@ -274,10 +274,18 @@ function composer(){
       ${icon('plus',18,2)}<span>快速记录</span> <kbd>N</kbd></button>
       ${btn('voice','语音记事 · V','mic','',19,'voice-btn')}</div>`;
 }
+function refreshPassage(instant=new Date()){
+  if(!ready||document.documentElement.hasAttribute('data-paused'))return;
+  window.syncLakeClock(instant);
+  window.updatePassage({date,today,now,instant,ppm,items:list()});
+}
 function tick(){
+  if(document.hidden||document.documentElement.hasAttribute('data-paused'))return;
+  const d=new Date();
+  refreshPassage(d);
   if(document.activeElement?.matches('.sub-input'))return;
   if(!ready||drag||resize||marquee||splitDrag||saving||grab!==null||kit.open||$('modal').open||!$('menu').hidden)return;
-  const d=new Date(),key=dayKey(d),min=minutes(d);
+  const key=dayKey(d),min=minutes(d);
   if(key===today&&now===min)return;
   const rolled=today!==key,follow=date===today;
   clockDate=d;now=min;today=key;
@@ -694,6 +702,7 @@ function track(){
   $('track').innerHTML=html;
   tl.scrollTop=saved*ppm;
   onScroll();
+  refreshPassage();
 }
 
 // Keep the add control inside the visible portion of long blocks. The
@@ -927,6 +936,7 @@ function paint(reset=false){
     if(overview)outline(reset);else {ruler();track();}
     $('tasks').scrollTop=reset?0:qpos;
   }
+  if(mode||overview)refreshPassage();
   if(!focused?.isConnected&&!reset&&!$('modal').open&&document.body.matches(':not(.dragging)')){
     const rec=old?document.querySelector(`[data-item="${old}"]`):
       oldSide?$('sideDay').querySelector(`[data-side-id="${oldSide}"]`):
@@ -1077,6 +1087,20 @@ function cancelVoice(){
   liveVoice=null;
   kit.voice('cancel',id).catch(()=>{});
 }
+// Use the capture worker's clock. It accounts for resumed speech and never
+// extends the hard limit, even if a volume message is delayed in transit.
+function listeningHint(quietMs=0,elapsedMs=0){
+  const form=$('editor')||$('capture');
+  if(form?.dataset.phase!=='listening')return;
+  const editor=form.id==='editor', node=$(editor?'dictateStatus':'voiceHint');
+  const pause=kit.pauseSeconds||6;
+  const remaining=Math.max(1,Math.ceil((45000-elapsedMs)/1000));
+  const silence=Math.max(1,Math.ceil(pause-quietMs/1000));
+  let hint=editor?'正在听事项名称':'停顿 '+pause+' 秒后自动结束 · Enter 立即结束';
+  if(remaining<=5&&remaining<=silence)hint='还可录 '+remaining+' 秒';
+  else if(quietMs>=1000&&silence<=3)hint='还在听 · '+silence+' 秒后结束';
+  if(node.textContent!==hint)node.textContent=hint;
+}
 function voiceState(phase,message=''){
   const f=$('capture'),editor=$('editor');
   const recording=['opening','listening','decoding','stopping'].includes(phase);
@@ -1085,6 +1109,7 @@ function voiceState(phase,message=''){
     editor.dataset.phase=phase;
     $('dictating').hidden=!recording;
     $('dictateStatus').textContent=({listening:'正在听事项名称',opening:'正在打开麦克风…',decoding:'本机识别中…',stopping:'正在结束…'})[phase]||'';
+    if(phase==='listening')listeningHint();
     $('dictateStop').disabled=phase!=='listening';
     $('editBody').inert=recording;
     editor.querySelector('.ops-row').inert=recording;
@@ -1105,6 +1130,8 @@ function voiceState(phase,message=''){
   $('error').textContent=message;
   const labels={opening:'正在打开麦克风…',listening:'正在听',decoding:'正在本机识别…',stopping:'正在结束录音…'};
   $('listening').textContent=labels[phase]||'';
+  $('voiceHint').textContent='';
+  if(phase==='listening')listeningHint();
   $('stopVoice').disabled=phase!=='listening';
   if(recording)$('stopVoice').focus();
   else{
@@ -1140,6 +1167,7 @@ window.addEventListener('shixi:voice',({detail:m})=>{
   if(liveVoice!==m.session||(!$('capture')&&!$('editor'))||!$('modal').open)return;
   switch(m.phase){
     case 'volume':{
+      listeningHint(m.quietMs,m.elapsedMs);
       if($('editor')){$('editor').style.setProperty('--meter',m.level/100);return;}
       const bars=$('wave').children;
       for(let n=0;n<bars.length-1;n++)bars[n].style.setProperty('--level',bars[n+1].style.getPropertyValue('--level')||0);
@@ -1183,7 +1211,7 @@ function capture(voice=false,raw='',subtasks=[]){
     <div id="voiceDisplay" hidden>
       <strong id="listening" aria-live="polite"></strong>
       <div id="wave" aria-hidden="true">${'<i></i>'.repeat(37)}</div>
-      <p>说完停顿一下，或点下方按钮结束</p>
+      <p id="voiceHint"></p>
       <button type="button" id="stopVoice" data-action="voice-stop" aria-label="结束录音"><i></i></button>
       <small>本机识别 · 不保存录音</small>
     </div>
@@ -1926,6 +1954,7 @@ function reload(){
 window.addEventListener('shixi:reload',reload);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) tick()});
 window.addEventListener('focus',tick);
+window.addEventListener('shixi:visible',e=>{if(e.detail)tick()});
 async function start(){
   try{
     await kit.ready;
