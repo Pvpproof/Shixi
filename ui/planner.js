@@ -105,11 +105,13 @@
       // The oldest entry is already at the bottom on every date it touches.
       if(entries.length>totalLimit)entries.shift();
     }
-    async function travel(key,direction){
+    async function travel(key,direction,beforeWrite){
       const entry=pending(key,direction);
       if(!entry)return null;
       const reverting=direction==='undo';
-      await write(reverting?entry.before:entry.after);
+      const changes=reverting?entry.before:entry.after;
+      if(beforeWrite)beforeWrite(changes);
+      await write(changes);
       const i=entries.indexOf(entry);
       if(i<0)return null;
       entries.splice(i,1);

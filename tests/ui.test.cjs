@@ -19,7 +19,7 @@ const days={[today]:example,'2026-12-22':[example[1]],'2026-12-24':[example[3],e
 function host(){
   let receive;
   window.synth={days:{},commands:[],send(data){receive({data})}};
-  const prefs={feed:'',version:'0.2.0',canUpdate:true,tray:false,pin:false};
+  const prefs={feed:'',version:'0.2.1',canUpdate:true,tray:false,pin:false};
   window.chrome=window.chrome||{};
   window.chrome.webview={
     addEventListener:(type,cb)=>{if(type==='message')receive=cb;},
@@ -28,7 +28,7 @@ function host(){
       const stub=window.synth;
       let result;
       stub.commands.push(m);
-      if(m.op==='init')result={days:JSON.stringify(stub.days),prefs};
+      if(m.op==='init')result={days:JSON.stringify(stub.days),prefs:{...prefs,...window.seedView}};
       else if(m.op==='save'||m.op==='pair'){
         if(stub.refuse){stub.send({id:m.id,ok:false,error:'本机写入失败'});return;}
         stub.days[m.date]=JSON.parse(m.items);
@@ -77,6 +77,10 @@ async function run(){
     const read=(day=today)=>p.evaluate(k=>window.synth.days[k]||[],day);
     const event=id=>l('#track .event[data-item="'+id+'"]');
     const q=id=>l('#tasks [data-item="'+id+'"]');
+    const panel=l('#sideDay');
+    const side=id=>l('#sideDay [data-side-id="'+id+'"]');
+    const sideOrder=()=>panel.locator('[data-side-id]').evaluateAll(rows=>rows.map(row=>+row.dataset.sideId));
+    assert.equal(await panel.isVisible(),false);
     await show('empty');await load(days);await show('day');
     await q(5).click();await show('plan');await key('Escape');
 
@@ -116,6 +120,7 @@ async function run(){
     await q(5).click({button:'right'});await show('context');await key('Escape');
     for(const [w,h] of [[1700,920],[1240,660],[1090,610],[966,650],[825,535],[650,460],[382,662],[340,457]]) {
       await size(w,h);await show('view'+w);
+      assert.equal(await panel.isVisible(),w>640);
       const overflow=await p.evaluate(()=>[...document.querySelectorAll('.toolbar,.nav-days,.small-head,.mini-tabs,#week,.workspace,#mini,.drawer')].filter(t=>t.clientWidth&&t.scrollWidth>t.clientWidth+2).map(t=>[t.className,t.scrollWidth,t.clientWidth]));
       if(overflow.length)console.log(w,overflow);
     }
@@ -149,6 +154,7 @@ async function run(){
     await gesture(await center(q(5)),await point(1005));
     assert.equal((await at(5)).start,995);
     assert.deepEqual((await at(5)).original,{start:995,mins:45});
+    assert.deepEqual(await sideOrder(),[1,2,3,5,4]);
     await gesture(await center(event(5).locator('.resize-handle')),await point(1075));
     assert.equal((await at(5)).mins,55);
     assert.equal((await at(4)).start,1050);
@@ -158,6 +164,7 @@ async function run(){
     await key('Control+y');assert.equal((await at(5)).mins,42);
     await gesture(await center(event(5)),await center(l('#drawer')));
     assert.equal((await at(5)).start,null);
+    assert.deepEqual(await sideOrder(),[1,2,3,4]);
     assert.equal((await at(5)).mins,42);
     await gesture(await point(1003),await point(1039),{exact:true});
     assert.equal(await l('#editTime').inputValue(),'16:43');
@@ -263,6 +270,269 @@ async function run(){
     assert.equal((await read())[0].title,'给阳台那盆柠檬树换土');
     assert.equal((await read())[0].start,null);
     console.log('PASS remembering the view, unrestricted voice titles, disambiguation and correction');
+    // Both lists project the same local data, but their scroll positions,
+    // folding and appointment lookup must be independent of editing.
+    await load(days);
+    const bar=l('#dayDivider'),tasks=l('#tasks');
+    const pref=()=>p.evaluate(()=>window.shixi.view);
+    const views=()=>p.evaluate(()=>synth.commands.filter(m=>m.op==='view').length);
+    const pixels=el=>el.evaluate(node=>node.clientHeight);
+    const before=await pixels(tasks);
+    assert.deepEqual(await pref(),{zoom:100,overview:false,sideDay:true,sideSplit:42});
+    assert.deepEqual(await sideOrder(),[1,2,3,4]);
+    assert.match(await side(1).innerText(),/已完成/);
+    assert.match(await side(2).innerText(),/下一项/);
+    await action('toggle-tasks');
+    assert.equal(await tasks.isVisible(),false);
+    assert.equal((await pref()).sideSplit,0);
+    assert.ok(await pixels(panel)>before*2);
+    assert.ok((await l('#dayHead').boundingBox()).y>(await bar.boundingBox()).y);
+    await show('onlyDay');
+    await action('toggle-tasks');
+    assert.equal((await pref()).sideSplit,42);
+    assert.equal(await pixels(tasks),before);
+    await action('toggle-day');
+    assert.equal(await panel.isVisible(),false);
+    assert.ok(await pixels(tasks)>before*2);
+    assert.equal((await pref()).sideDay,false);
+    await show('onlyTasks');
+    await key('a');await key('a');assert.equal(await panel.isVisible(),false);
+    await action('toggle-day');
+    assert.equal(await panel.isVisible(),true);
+    await key('a');assert.equal(await panel.isVisible(),false);
+    await key('a');assert.equal(await panel.isVisible(),true);
+
+    await bar.focus();await key('ArrowDown');
+    assert.equal((await pref()).sideSplit,47);
+    await key('ArrowUp');assert.equal(await pixels(tasks),before);
+    await key('Home');assert.equal((await pref()).sideSplit,0);
+    await key('Enter');assert.equal((await pref()).sideSplit,42);
+    await key('End');assert.equal((await pref()).sideSplit,80);
+    await bar.dblclick();assert.equal((await pref()).sideSplit,42);
+    const saved=await views();
+    const slide=async (dy,cancel=false)=>{
+      const a=await center(bar);
+      await gesture(a,[a[0],a[1]+dy],{cancel});
+    };
+    await slide(45,true);
+    assert.equal(await views(),saved);
+    assert.equal(await pixels(tasks),before);
+    await slide(45);
+    assert.equal(await views(),saved+1);
+    assert.ok(await pixels(tasks)>before+40);
+    const share=(await pref()).sideSplit;
+    assert.ok(share>42&&share<80);
+    await q(5).click();assert.equal(await panel.isVisible(),false);
+    await key('Escape');assert.equal(await panel.isVisible(),true);
+    assert.equal((await pref()).sideSplit,share);
+    await l('#track [data-gap="920"]').click();
+    assert.equal(await panel.isVisible(),false);
+    await q(7).click();assert.equal(await panel.isVisible(),true);
+    assert.deepEqual(await sideOrder(),[1,7,2,3,4]);
+    assert.match(await side(7).innerText(),/进行中/);
+    await key('Control+z');assert.deepEqual(await sideOrder(),[1,2,3,4]);
+    await action('zoom+');assert.equal((await pref()).sideSplit,share);
+    await key('ArrowRight');
+    assert.deepEqual(await sideOrder(),[2]);
+    assert.doesNotMatch(await panel.innerText(),/下一项|进行中/);
+    await key('ArrowRight');assert.equal(await panel.isVisible(),false);
+    await key('t');assert.equal(await panel.isVisible(),true);
+
+    // Many rows, including a single-minute event near midnight. Locate in
+    // the timeline without opening the editor or mutating the schedule.
+    const extras=[
+      [8,'清晨散步',330,40],[9,'早餐',405,20],[10,'读论文',470,40],
+      [11,'整理参考资料',630,30],[12,'午饭',715,45],[13,'给同学回电话',920,15],
+      [14,'去图书馆还书',1165,25],[15,'读书与笔记',1230,45],[16,'写日记',1439,1]
+    ].map(([id,title,start,mins])=>({...example[1],id,title,start,mins,original:{start,mins},tint:id%3+1}));
+    const full=[...example,...extras].reverse();
+    await load({[today]:full});
+    assert.deepEqual(await sideOrder(),[8,9,10,11,12,1,13,2,3,4,14,15,16]);
+    assert.match(await side(13).innerText(),/进行中/);
+    const middle=await center(panel),live=await center(side(13));
+    assert.ok(Math.abs(middle[1]-live[1])<2);
+    await show('fullDay');
+    for(const id of [8,16]){
+      await side(id).click();
+      assert.equal(await dialog().count(),0);
+      assert.match(await event(id).getAttribute('class'),/located/);
+      const zone=await l('#timeline').boundingBox(),box=await event(id).boundingBox();
+      assert.ok(box.y>=zone.y && box.y+box.height<=zone.y+zone.height+1);
+      assert.deepEqual(await read(),full);
+      if(id===8)await show('linked');
+    }
+    await side(13).click({button:'right'});await action('edit','#menu');
+    assert.equal(await title.inputValue(),'给同学回电话');await key('Escape');
+    await side(13).hover();await side(13).locator('.day-edit').click();
+    await title.fill('给小周回电话');await l('#editor .save').click();
+    assert.match(await side(13).innerText(),/给小周回电话/);
+    await key('Control+z');assert.match(await side(13).innerText(),/给同学回电话/);
+    await side(13).click({button:'right'});await action('done','#menu');
+    assert.match(await side(13).innerText(),/已完成/);
+    assert.match(await side(2).innerText(),/下一项/);
+    await key('Control+z');assert.match(await side(13).innerText(),/进行中/);
+    await size(650,460);await bar.focus();await key('End');
+    assert.ok(await pixels(panel)>=30);
+    await key('Home');assert.ok(await pixels(panel)>120);
+    await size(382,662);assert.equal(await panel.isVisible(),false);
+    await size(1340,805);await bar.waitFor();
+    assert.equal(await tasks.isVisible(),false);
+    await action('toggle-tasks');assert.equal((await pref()).sideSplit,80);
+
+    // Subtasks never take separate slots. The same parent can be changed in
+    // the queue, the day list, its modal editor, or the compact window.
+    const checkRows=[
+      {id:1,title:'准备席卡',done:true},{id:2,title:'准备材料',done:false}
+    ];
+    const checklistDay=example.map(t=>t.id===2?{...t,title:'准备开会内容',kind:'meet',subtasks:checkRows}:
+      t.id===5?{...t,title:'修改汇报 PPT',subtasks:[{id:7,title:'补充实验数据',done:false},{id:9,title:'核对参考文献',done:false}]}:t);
+    const subs=id=>l('[data-checklist="'+id+'"]:visible');
+    const fold=id=>l('[data-action="subtasks"][data-id="'+id+'"]:visible');
+    await load({[today]:checklistDay});
+    await fold(2).click();await fold(5).click();
+    assert.equal(await fold(2).innerText(),'1/2');
+    assert.equal(await subs(2).locator('[role=checkbox]').count(),2);
+    await show('subtasks-1340');
+    await size(825,535);await show('subtasks-825');
+    await size(382,662);await show('subtasks-mini');
+    await subs(2).locator('.sub-add').click();
+    await subs(2).locator('input').fill('临时测试');await key('Enter');
+    assert.ok(await subs(2).locator('input').evaluate(n=>document.activeElement===n));
+    await key('Escape');await key('Control+z');
+    assert.deepEqual((await at(2)).subtasks,checkRows);
+    await action('mini-tasks','#mini');await show('subtasks-mini-tasks');
+    await subs(5).locator('.sub-check').first().click();
+    assert.equal((await at(5)).subtasks[0].done,true);
+    await key('Control+z');
+    await size(1340,805);await panel.waitFor();
+    await subs(2).locator('.sub-check').last().click();
+    assert.equal((await at(2)).done,false);
+    assert.equal(await fold(2).innerText(),'2/2');
+    await key('Control+z');assert.deepEqual((await at(2)).subtasks,checkRows);
+    await key('Control+y');assert.equal(await fold(2).innerText(),'2/2');
+    await key('Control+z');
+    await subs(2).locator('.sub-add').click();
+    const entry=subs(2).locator('input');
+    await p.keyboard.type('nvart');await p.clock.setFixedTime(new Date('2026-12-21T15:21:01+08:00'));
+    await p.evaluate(()=>dispatchEvent(new Event('focus')));
+    assert.equal(await entry.inputValue(),'nvart');assert.equal(await dialog().count(),0);
+    await p.clock.setFixedTime(new Date('2026-12-21T15:20:15+08:00'));
+    await fold(2).click();await fold(2).click();assert.equal(await entry.inputValue(),'nvart');
+    await entry.fill('检查投影');await key('Enter');await entry.fill('测试话筒');await key('Enter');
+    await entry.waitFor();await key('Escape');assert.equal(await entry.count(),0);
+    assert.equal((await at(2)).subtasks.length,4);
+    await subs(2).locator('.sub-rename').last().click();
+    await entry.fill('投影、音响和无线话筒各试一遍，给线上参会者确认接入方式');
+    await p.evaluate(()=>window.synth.refuse=true);await key('Enter');
+    assert.equal((await at(2)).subtasks.at(-1).title,'测试话筒');
+    assert.match(await entry.inputValue(),/参会者/);
+    await p.evaluate(()=>window.synth.refuse=false);await key('Enter');
+    await fold(5).click();
+    await bar.focus();await key('Home');
+    await l('#sideDay').evaluate(n=>n.scrollTop=0);await show('subtasks-long');
+    await action('toggle-tasks');
+    await subs(2).locator('.sub-line').last().hover();
+    await subs(2).locator('.sub-remove').last().click();assert.equal((await at(2)).subtasks.length,3);
+    await key('Control+z');assert.equal((await at(2)).subtasks.length,4);
+    await key('Control+k');await l('#query').fill('准备席卡');
+    await l('#results [data-id="2"]').click();
+    await show('subtasks-edit');
+    await subs('editor').locator('.sub-add').click();
+    await subs('editor').locator('input').fill('临时增加');await key('Enter');
+    assert.equal(await dialog().count(),1);await key('Escape');assert.equal(await dialog().count(),1);await key('Escape');
+    assert.equal((await at(2)).subtasks.length,4);
+    await side(2).locator('.day-link').click();assert.equal(await dialog().count(),0);
+    await side(2).click({button:'right'});await action('duplicate','#menu');
+    const copy=(await read())[0];
+    assert.deepEqual(copy.subtasks,(await at(2)).subtasks.map(s=>({...s,done:false})));
+    assert.ok((await at(2)).subtasks[0].done);await key('Control+z');
+    await side(2).click({button:'right'});await action('tomorrow','#menu');
+    const moved=(await read(nextDay))[0];assert.equal(moved.subtasks[0].done,true);
+    await key('Control+z');assert.deepEqual((await at(2)).subtasks,moved.subtasks);
+    await event(2).click();await action('voice','#editor');await trigger('result','会议准备');
+    await l('#editDay').fill(nextDay);await l('#editor .save').click();
+    assert.equal((await read(nextDay))[0].title,'会议准备');
+    assert.deepEqual((await read(nextDay))[0].subtasks,moved.subtasks);
+    await key('Control+z');
+    await key('Control+n');await title.fill('收拾行李');
+    await subs('editor').locator('.sub-add').click();await subs('editor').locator('input').fill('护照');
+    await key('Enter');await subs('editor').locator('input').fill('充电器');
+    await l('#editor .save').click();assert.deepEqual((await read())[0].subtasks.map(s=>s.title),['护照','充电器']);
+    await key('n');await l('#sentence').fill('出差');await l('#details').click();
+    await subs('editor').locator('.sub-add').click();
+    await subs('editor').locator('input').fill('准备机票');await action('to-sentence','#editor');
+    await l('#details').click();assert.match(await subs('editor').innerText(),/准备机票/);await key('Escape');
+
+    await load({[today]:checklistDay});
+    const queued=checklistDay.find(t=>t.id===5).subtasks;
+    await gesture(await center(q(5)),await point(1005));
+    assert.deepEqual((await at(5)).subtasks,queued);assert.equal((await at(5)).start,995);
+    await gesture(await center(event(5).locator('.resize-handle')),await point(1070));
+    assert.deepEqual((await at(5)).subtasks,queued);assert.equal((await at(5)).mins,55);
+    await gesture(await center(event(5)),await center(l('#drawer')));
+    assert.deepEqual((await at(5)).subtasks,queued);assert.equal((await at(5)).start,null);
+    await fold(5).click();
+    await gesture(await center(subs(5).locator('.sub-check').first()),await point(1005));
+    assert.deepEqual((await at(5)).subtasks,queued);assert.equal((await at(5)).start,null);
+    await q(5).locator('[data-action=done]').click();
+    assert.deepEqual((await at(5)).subtasks,queued);assert.equal((await at(5)).done,true);
+    assert.match(await q(5).innerText(),/主项已完成/);
+    assert.equal(await subs(5).locator('[aria-checked=false]').count(),2);
+    await subs(5).locator('.sub-check').first().click();
+    assert.equal((await at(5)).done,true);assert.equal(await fold(5).innerText(),'1/2');
+    await key('Control+z');await key('Control+z');assert.equal((await at(5)).done,false);
+    const almostFull=Array.from({length:63},(_,i)=>({id:i?i:2147483647,title:'材料 '+(i+1),done:false}));
+    await load({[today]:[{...example[4],subtasks:almostFull}]});await fold(5).click();
+    await subs(5).locator('.sub-add').click();
+    await subs(5).locator('input').fill('最后一项');await key('Enter');
+    const maxRows=(await at(5)).subtasks;
+    assert.equal(maxRows.length,64);assert.equal(new Set(maxRows.map(t=>t.id)).size,64);
+    assert.equal(await subs(5).locator('.sub-add,input').count(),0);
+    await key('Control+z');assert.deepEqual((await at(5)).subtasks,almostFull);
+    await size(1340,805);
+    await load({[today]:checklistDay});
+    await fold(2).click();
+    await subs(2).locator('.sub-rename').last().click();
+    assert.equal(await p.evaluate(()=>window.shixiHasSubDraft()),false);
+    await entry.fill('行内草稿');
+    await fold(2).click();
+    assert.equal(await fold(2).innerText(),'草稿');
+    await p.evaluate(()=>window.synth.send({op:'beforeExit'}));
+    assert.equal(await p.evaluate(()=>window.synth.commands.filter(c=>c.op==='closing').at(-1).editing),true);
+    await event(2).click();
+    assert.equal(await subs('editor').locator('.sub-rename').last().innerText(),'行内草稿');
+    await key('Escape');
+    assert.equal(await p.evaluate(()=>window.shixiHasSubDraft()),true);
+    await fold(2).click();
+    await event(2).click();
+    await subs('editor').locator('.sub-rename').last().click();
+    await subs('editor').locator('input').fill('编辑器定稿');
+    await l('#editor .save').click();
+    assert.equal(await p.evaluate(()=>window.shixiHasSubDraft()),false);
+    assert.equal(await entry.count(),0);
+    assert.equal(await subs(2).locator('.sub-rename').last().innerText(),'编辑器定稿');
+    await subs(2).locator('.sub-add').click();
+    assert.equal((await at(2)).subtasks.at(-1).title,'编辑器定稿');
+    await key('Escape');
+    await size(382,662);
+    await load({[today]:checklistDay.map(t=>t.id===1?{...t,subtasks:checkRows}:t)});
+    assert.equal(await fold(1).isVisible(),true);
+    await fold(2).click();
+    assert.equal(await fold(2).evaluate(el=>document.activeElement===el),true);
+    await fold(1).click();
+    await subs(1).locator('.sub-check').last().click();
+    assert.equal((await at(1)).subtasks[1].done,true);
+    assert.equal(await fold(1).count(),0);
+    await size(1340,805);
+    console.log('PASS subtasks, mini, drag, resize, keyboard, undo, edit, voice, search, copy, failed writes and cross-day moves');
+
+    // Load saved preferences as a new desktop window would.
+    await p.addInitScript(()=>{window.seedView={zoom:130,sideDay:false,sideSplit:58}});
+    await load(days);assert.equal(await panel.isVisible(),false);
+    await action('toggle-day');assert.equal(await panel.isVisible(),true);
+    assert.deepEqual(await pref(),{zoom:130,overview:false,sideDay:true,sideSplit:58});
+    assert.equal(await bar.getAttribute('aria-valuenow'),'58');
+    console.log('PASS side agenda linking, changes, split controls, responsive layout and saved view');
     assert.deepEqual(errors,[]);
     console.log('PASS offline desktop UI');
 

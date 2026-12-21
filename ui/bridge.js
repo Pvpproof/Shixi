@@ -12,25 +12,29 @@
   document.head.append(css);
   const $ = selector => panel.querySelector(selector);
   const pending = new Map();
-  let writing=false;
+  let writing=false, transfer=0, cancelling=false;
   let nextId = 0, data = {}, prefs = {}, lastChange = Promise.resolve(), selectedDate = '', busy = false;
   function call(op,params={}) {
     return new Promise((resolve,reject)=>{
       const id = ++nextId;
       if (!host) return reject(Error('请从时隙桌面程序启动。'));
-      pending.set(id,{resolve,reject});
+      pending.set(id,{resolve,reject,op});
       try {host.postMessage({id,op,...params});}
       catch(err){pending.delete(id);reject(err);}
     });
   }
   host?.addEventListener('message',async ({data:m})=>{
+    if (m.op === 'update-progress') {
+      if(pending.get(m.id)?.op==='download'&&!cancelling)updateProgress(m);
+      return;
+    }
     if (m.op === 'voice') {
       window.dispatchEvent(new CustomEvent('shixi:voice',{detail:m}));
       return;
     }
     if (m.op === 'beforeExit') {
       await lastChange;
-      const editing=!!document.querySelector('#modal[open] #editor,#modal[open] #capture[data-dirty],#modal[open] #capture:is([data-phase="listening"],[data-phase="decoding"],[data-phase="stopping"])');
+      const editing=!!window.shixiHasSubDraft?.()||!!document.querySelector('#modal[open] #editor,#modal[open] #capture[data-dirty],#modal[open] #capture:is([data-phase="listening"],[data-phase="decoding"],[data-phase="stopping"])');
       host.postMessage({op:'closing',id:++nextId,saved:!writing&&!busy,editing});
       return;
     }
@@ -58,6 +62,37 @@
   function reload(){window.dispatchEvent(new Event('shixi:reload'));}
   function showStatus(msg,error=false){
     const node=$('#sx-feedback');if(node){node.textContent=msg;node.classList.toggle('negative',error);}
+  }
+  const mib=bytes=>(bytes/1048576).toFixed(1)+' MiB';
+  function updateProgress({id,received,total}){
+    const start=!transfer;
+    transfer=id;
+    const line=$('#sx-progress'), button=$('#sx-stop');
+    $('#sx-install').hidden=true;
+    line.hidden=false;
+    const meter=$('#sx-meter');
+    meter.max=total;meter.value=received;
+    $('#sx-amount').textContent=mib(received)+' / '+mib(total);
+    $('#sx-percent').textContent=Math.floor(100*received/total)+'%';
+    if(start){
+      button.disabled=false;
+      button.focus({preventScroll:true});
+      showStatus('正在下载安装包…');
+      line.scrollIntoView({block:'nearest'});
+    }
+    if(received===total)showStatus('正在校验安装包…');
+  }
+  async function cancelDownload(){
+    if(!transfer||cancelling)return;
+    const download=transfer;
+    cancelling=true;$('#sx-stop').disabled=true;
+    showStatus('正在取消下载…');
+    try{await call('download-cancel',{download});}
+    catch(e){
+      if(download!==transfer)return;
+      cancelling=false;$('#sx-stop').disabled=false;
+      showStatus(e.message,true);
+    }
   }
   function setBusy(flag) {
     busy=flag;
@@ -121,7 +156,15 @@
         </div>
         <p class="sx-note">仅在点「检查更新」时获取版本信息，不发送日程。确认后才会下载并安装。</p>
         <section class="sx-group" id="sx-release" hidden>
-          <b></b><p></p><button class="action" id="sx-install">下载并安装</button>
+          <div class="sx-release-info"><b></b><span id="sx-size"></span></div>
+          <p></p><button class="action" id="sx-install">下载并安装</button>
+          <div id="sx-progress" hidden>
+            <progress id="sx-meter" aria-label="安装包下载进度" value="0" max="1"></progress>
+            <div class="sx-transfer">
+              <span id="sx-amount"></span><strong id="sx-percent"></strong>
+              <button id="sx-stop" type="button" disabled data-locked>取消下载</button>
+            </div>
+          </div>
         </section>
       </section>
     </div>
@@ -195,18 +238,32 @@
       const offer=await call('check');
       if(!offer)return showStatus('当前已是最新版本。');
       $('#sx-release b').textContent='可用版本 '+offer.version;
+      $('#sx-size').textContent=mib(offer.size);
       $('#sx-release p').textContent=offer.notes;
       $('#sx-release').hidden=false;
       $('#sx-release').scrollIntoView({block:'nearest'});showStatus('更新清单签名已验证。');
     });
     $('#sx-install').onclick=()=>run(async()=>{
-      await saved();showStatus('请确认更新，下载完成后将校验安装包…');
-      await call('download');showStatus('已取消。');
+      await saved();
+      if(window.shixiHasSubDraft?.())throw Error('有未保存的小待办。请先返回清单，按 Enter 保存后再更新。');
+      showStatus('请确认是否下载更新。');
+      try{
+        const result=await call('download');
+        if(result?.recheck)$('#sx-release').hidden=true;
+        showStatus(result?.cancelled?'已取消下载。':'未开始下载。');
+      }finally{
+        transfer=0;cancelling=false;
+        $('#sx-stop').disabled=true;
+        $('#sx-progress').hidden=true;
+        $('#sx-install').hidden=false;
+      }
     });
+    $('#sx-stop').onclick=cancelDownload;
     $('#sx-folder').onclick=()=>run(()=>call('folder'));
     $('#sx-export').onclick=()=>run(async()=>{await saved();showStatus(await call('export')?'已导出本机备份。':'');});
     $('#sx-import').onclick=()=>run(async()=>{
       await saved();
+      if(window.shixiHasSubDraft?.())throw Error('请先确认或取消小待办草稿，再恢复备份。');
       const answer=await call('import');
       if(!answer)return;
       data=JSON.parse(answer.days);reload();displayHistory(false);
@@ -240,10 +297,20 @@
       for(const item of snapshot.items){
         const line=document.createElement('p');
         line.textContent=(item.start==null?'待安排':hm(item.start))+'　'+item.title+' · '+item.mins+' 分钟'+(item.done?' ✓':'');
+        if(item.subtasks?.length){
+          const children=item.subtasks,summary=document.createElement('small');
+          const labels=children.map(s=>(s.done?'✓ ':'○ ')+s.title);
+          const preview=Array.from(labels.slice(0,3).join('　'));
+          summary.textContent='小待办 '+children.filter(s=>s.done).length+'/'+children.length+'　'+
+            preview.slice(0,48).join('')+(children.length>3||preview.length>48?'…':'');
+          summary.title=labels.join('\n');
+          line.append(document.createElement('br'),summary);
+        }
         list.append(line);
       }
       button.textContent='恢复这一天';
       button.onclick=()=>run(async()=>{
+        if(window.shixiHasSubDraft?.())throw Error('请先确认或取消小待办草稿，再恢复日程。');
         if(!confirm('用这个版本替换 '+selectedDate+' 的安排？'))return;
         await write({[selectedDate]:snapshot.items});
         reload();displayHistory(false);showStatus('已恢复这一天。');
@@ -251,13 +318,27 @@
       row.append(head,list,button);container.append(row);
     }
   }
-  panel.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+  panel.addEventListener('cancel',e=>{if(busy){e.preventDefault();cancelDownload();}});
   panel.addEventListener('click',e=>{
     if(e.target===panel&&!busy){
       const r=panel.getBoundingClientRect();
       if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)panel.close();
     }
   });
+  const validSideSplit=n=>Number.isInteger(n)&&(n===0||(n>=20&&n<=80));
+  async function setView(zoom,overview,sideDay,sideSplit){
+    const changes={zoom,overview};
+    if(sideDay!==undefined){
+      if(typeof sideDay!=='boolean')throw Error('无效的全天栏状态。');
+      changes.sideDay=sideDay;
+    }
+    if(sideSplit!==undefined){
+      if(!validSideSplit(sideSplit))throw Error('无效的侧栏比例。');
+      changes.sideSplit=sideSplit;
+    }
+    await call('view',changes);
+    Object.assign(prefs,changes);
+  }
   const ready=call('init').then(reply=>{data=JSON.parse(reply.days);prefs=reply.prefs;});
   ready.catch(e=>{
     const error=document.createElement('p');
@@ -266,8 +347,9 @@
   });
   window.shixi={
     ready,read:key=>data[key]||[],keys:()=>Object.keys(data),write,settings,
-    get view(){return {zoom:prefs.zoom||100,overview:!!prefs.overview};},
-    setView:(zoom,overview)=>call('view',{zoom,overview}),
+    get view(){return {zoom:prefs.zoom||100,overview:!!prefs.overview,
+      sideDay:prefs.sideDay!==false,sideSplit:validSideSplit(prefs.sideSplit)?prefs.sideSplit:42};},
+    setView,
     voice:(action,session)=>call('voice-'+action,{session}),
     get open(){return panel.open;},
     async toggleMini(){try{prefs=await call('mini');}catch(e){alert(e.message);}}

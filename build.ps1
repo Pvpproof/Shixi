@@ -11,8 +11,46 @@ function Invoke-ShixiCompiler {
     if ($LASTEXITCODE -ne 0) {throw "Build failed ($LASTEXITCODE)."}
 }
 function Invoke-ShixiTest ([string]$target) {
+    Write-Host "[test] $target"
     & $target
     if ($LASTEXITCODE -ne 0) {throw "Test failed: $target"}
+}
+# Time limits include redirects and the response body. Keep diagnostics off the success stream:
+# callers use the return value as a single path in both Windows PowerShell 5.1 and PowerShell 7.
+function Get-ShixiArtifact([string]$Name, [string]$Digest, [string[]]$Sources, [int]$TimeoutSec = 60) {
+    $path = Join-Path (Resolve-Path -LiteralPath '.deps').Path $Name
+    if (Test-Path -LiteralPath $path) {
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $Digest) {
+            throw "Unexpected cached $Name checksum"
+        }
+        Write-Host "[deps] $Name verified in cache"
+        return $path
+    }
+    $part = $path + '.part'
+    $curl = Join-Path $env:WINDIR 'System32\curl.exe'
+    for ($i = 0; $i -lt $Sources.Count; $i++) {
+        $source = $Sources[$i]
+        $origin = ([uri]$source).Host
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Write-Host "[deps] $Name from $origin ($($i+1)/$($Sources.Count), limit $TimeoutSec s)"
+        try {
+            $stats = & $curl --disable --silent --show-error --fail --location --proto '=https' --proto-redir '=https' `
+                --connect-timeout 12 --max-time $TimeoutSec --speed-time 25 --speed-limit 8192 `
+                --output $part --write-out 'HTTP %{http_code}, %{size_download} bytes' $source
+            if ($LASTEXITCODE -ne 0) { throw "curl exit $LASTEXITCODE ($stats)" }
+            if ((Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ne $Digest) {
+                throw "SHA-256 mismatch ($stats)"
+            }
+            Move-Item -LiteralPath $part -Destination $path
+            Write-Host "[deps] $Name verified ($stats, $($clock.Elapsed.TotalSeconds.ToString('F1')) s)"
+            return $path
+        } catch {
+            $reason = "[deps] $Name from $origin failed after $($clock.Elapsed.TotalSeconds.ToString('F1')) s: $($_.Exception.Message)"
+            if ($i -eq $Sources.Count - 1) { throw $reason }
+            Write-Warning $reason
+        }
+    }
+    throw "No download source for $Name"
 }
 foreach ($dir in @('.deps','build','dist','build/app')) {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -21,13 +59,8 @@ $version = (Get-Content -LiteralPath 'version.txt' -Raw).Trim()
 if ($version -notmatch '\A\d{1,5}\.\d{1,5}\.\d{1,5}\z') { throw 'Invalid version' }
 $webview = '1.0.4402.50'
 $expected = 'CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B'
-$file = Join-Path $PSScriptRoot '.deps\webview2.nupkg'
-if (-not (Test-Path -LiteralPath $file)) {
-    $uri = "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$webview/microsoft.web.webview2.$webview.nupkg"
-    Invoke-WebRequest -Uri $uri -UseBasicParsing -OutFile ($file+'.part') -TimeoutSec 150
-    Move-Item -LiteralPath ($file+'.part') -Destination $file
-}
-if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {throw 'Unexpected WebView2 SDK checksum'}
+$uri = "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$webview/microsoft.web.webview2.$webview.nupkg"
+$file = Get-ShixiArtifact 'webview2.nupkg' $expected @($uri)
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($file)
 $payload = Join-Path $PSScriptRoot 'build\app'
@@ -48,13 +81,14 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion("$version")]
 "@
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'build\Version.g.cs'),$meta)
+Write-Host "[build] Generating icon and compiling Shixi $version ($($PSVersionTable.PSVersion))"
 Invoke-ShixiCompiler /target:exe /out:build\Icon.exe /reference:System.Drawing.dll tools\Icon.cs
 & .\build\Icon.exe 'build\Shixi.ico'
 if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed' }
 $shared = @('/win32manifest:native\windows.manifest','/win32icon:build\Shixi.ico','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','build\Version.g.cs')
 . .\tools\BundleSpeech.ps1
 $app = $shared + @('/resource:native\public.xml,public.xml')
-foreach ($ui in 'app.js','interpret.js','planner.js','scenery.js','bridge.js','options.css','index.html','style.css') { $app += "/resource:ui\$ui,$ui" }
+foreach ($ui in 'app.js','interpret.js','planner.js','scenery.js','bridge.js','options.css','index.html','style.css','recall.js','recall.css') { $app += "/resource:ui\$ui,$ui" }
 foreach ($name in $dlls) { $app += "/r:build\app\$name" }
 $app += @(Get-ChildItem -LiteralPath .\native -Filter '*.cs' -File | ForEach-Object {$_.FullName})
 Invoke-ShixiCompiler /target:winexe /out:build\app\Shixi.exe @app
@@ -62,21 +96,28 @@ Write-Host "Shixi $version x64 compiled."
 if ($Test) {
     Invoke-ShixiCompiler /target:exe /r:System.Web.Extensions.dll /out:build\StoreTests.exe native\PlannerStore.cs tests\StoreTests.cs
     Invoke-ShixiTest 'build\StoreTests.exe'
+    Invoke-ShixiCompiler /target:exe /main:PreferencesTests /out:build\PreferencesTests.exe @app tests\PreferencesTests.cs
+    Invoke-ShixiTest 'build\PreferencesTests.exe'
     Invoke-ShixiCompiler /target:exe /r:System.Web.Extensions.dll /out:build\UpdateTests.exe native\Updates.cs tests\UpdateTests.cs
     Invoke-ShixiTest 'build\UpdateTests.exe'
+    Write-Host "[test] Signed release transport with offline fixtures"
+    & .\tests\SendUpdateTests.ps1
     Invoke-ShixiCompiler /target:exe /out:build\CaptureTests.exe native\VoiceCapture.cs tests\CaptureTests.cs
     Invoke-ShixiTest 'build\CaptureTests.exe'
     Invoke-ShixiCompiler /target:exe /out:build\SpeechTests.exe native\VoiceCapture.cs native\LocalSpeech.cs tests\SpeechTests.cs
+    Write-Host "[test] Offline speech recognition"
     & .\build\SpeechTests.exe $payload
     if ($LASTEXITCODE -ne 0) { throw 'Offline recognition failed.' }
     if (Get-Command node -ErrorAction SilentlyContinue) {
         foreach ($spec in @('interpret','planner')) {
+            Write-Host "[test] $spec"
             & node "tests/$spec.test.cjs"
             if ($LASTEXITCODE -ne 0) { throw "$spec tests failed" }
         }
     }
 }
 if (-not $AppOnly) {
+    Write-Host "[build] Packaging installer and ZIP"
     $appZip = Join-Path $PSScriptRoot "dist\Shixi-$version-windows-x64.zip"
     Copy-Item -LiteralPath docs\VoiceNotices.txt -Destination $payload -Force
     Invoke-ShixiCompiler /target:winexe /define:REMOVE_ONLY /r:Microsoft.CSharp.dll /r:System.IO.Compression.dll /out:build\app\Shixi.Remove.exe @shared native\WindowChrome.cs installer\Setup.cs

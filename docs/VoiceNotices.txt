@@ -32,6 +32,9 @@ https://modelscope.cn/models/pengzhendong/offline-paraformer-zh
 https://modelscope.cn/models/pengzhendong/offline-paraformer-zh/resolve/b9be81f36bb3121ec28fa09ed64da61bf6fb7ea5/README.md
 版本  b9be81f36bb3121ec28fa09ed64da61bf6fb7ea5
 
+构建也可从以下固定版本取得相同的模型与词表。两个来源使用同一组 SHA-256 校验值。
+https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2024-03-09/tree/906992d326ebf0c5171cde675aa0902be9e5bc6c
+
 三、模型运行库
 
 Microsoft ONNX Runtime 1.24.4 · MIT License

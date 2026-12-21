@@ -57,21 +57,46 @@ namespace Shixi {
         public bool Tray {get;set;}
         public bool Overview {get;set;}
         public int TimelineZoom {get;set;}
+        public bool SideDay {get;set;}
+        // Missing fields in older files keep these defaults. Zero explicitly folds the upper pane.
+        private int sideSplit=42;
+        public int SideSplit {
+            get{return sideSplit;}
+            set{sideSplit=ValidSideSplit(value)?value:42;}
+        }
+        public Preferences(){SideDay=true;}
+        internal static bool ValidSideSplit(int value){return value==0||(value>=20&&value<=80);}
         public int[] WideBounds {get;set;}
         public int[] SlimBounds {get;set;}
         public string Feed {get;set;}
         private static string FileName { get{return Path.Combine(Program.Home,"preferences.json");} }
+        internal bool ReadFailed {get;private set;}
+        internal const string ReadWarning="无法读取 preferences.json，已保留原文件。本次使用默认设置，设置修改不会保存。请检查文件后重新打开时隙。";
         public static Preferences Read(){
             try{
-                if(File.Exists(FileName))return Program.Json.Deserialize<Preferences>(File.ReadAllText(FileName))??new Preferences();
-            }catch(Exception){} // A damaged preferences file must not prevent opening the schedule.
-            return new Preferences();
+                var parsed=Program.Json.Deserialize<Preferences>(File.ReadAllText(FileName));
+                if(parsed!=null)return parsed;
+            }catch(FileNotFoundException){return new Preferences();}
+            catch(DirectoryNotFoundException){return new Preferences();}
+            catch(Exception){} // Keep the schedule accessible even if settings are locked or unreadable.
+            return new Preferences{ReadFailed=true};
+        }
+        internal void SaveOptions(string feed,bool pin,bool tray){
+            string oldFeed=Feed;
+            bool oldPin=Pin,oldTray=Tray;
+            Feed=feed;Pin=pin;Tray=tray;
+            try{Save();}
+            catch{Feed=oldFeed;Pin=oldPin;Tray=oldTray;throw;}
         }
         public void Save(){
-            string fresh=FileName+".new";
-            File.WriteAllText(fresh,Program.Json.Serialize(this),new UTF8Encoding(false));
-            if(File.Exists(FileName))File.Replace(fresh,FileName,null);
-            else File.Move(fresh,FileName);
+            if(ReadFailed)throw new InvalidOperationException(ReadWarning);
+            try{
+                string fresh=FileName+".new";
+                File.WriteAllText(fresh,Program.Json.Serialize(this),new UTF8Encoding(false));
+                if(File.Exists(FileName))File.Replace(fresh,FileName,null);
+                else File.Move(fresh,FileName);
+            }catch(UnauthorizedAccessException e){throw new IOException("设置未保存，请检查本机数据目录的写入权限。",e);}
+            catch(IOException e){throw new IOException("设置未保存，请检查磁盘空间或文件是否被占用。",e);}
         }
     }
 }

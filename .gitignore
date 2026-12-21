@@ -20,3 +20,5 @@
 **/backups/
 **/WebView2/
 .env*
+__pycache__/
+*.pyc

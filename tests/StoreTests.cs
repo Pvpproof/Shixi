@@ -146,11 +146,101 @@ namespace Shixi
             }
         }
 
+        private static string WithSubtasks(string parent, string children)
+        {
+            return parent.Substring(0, parent.Length - 1) + ",\"subtasks\":" + children + "}";
+        }
+
+        private static string Child(int id, string title, bool done)
+        {
+            return Json.Serialize(new { id = id, title = title, done = done });
+        }
+
+        private static void ExerciseSubtasks(string folder)
+        {
+            string legacy = Path.Combine(folder, "legacy.json"), backup = Path.Combine(folder, "subtasks.json");
+            string parent = Item("私人日程", null, 45, 1), old = Items(parent);
+            string child = Child(1, "校对 \"正文\" 18:30 👍", false);
+            string another = Child(Int32.MaxValue, new string('乙', 120), true);
+            string original = Items(WithSubtasks(parent, Items(child, another)));
+            string edited = Items(WithSubtasks(parent, Items(another, Child(1, "校对完成", true))));
+            using (var store = new PlannerStore(folder))
+            {
+                store.SaveDay(Date, old);
+                store.Export(legacy);
+                store.SaveDay(Date, original);
+                store.SaveDay(Date, edited);
+                object[] history = Latest(store);
+                Assert(history.Length == 2 && Json.Serialize(((Map)history[0])["items"]) == original &&
+                    Json.Serialize(((Map)history[1])["items"]) == old, "Subtask edits changed previous snapshots.");
+                store.Export(backup);
+            }
+            using (var store = new PlannerStore(folder))
+            {
+                string expected = store.ReadAll(), revisions = store.History(Date);
+                Assert(expected == "{\"" + Date + "\":" + edited + "}", "Reopen changed subtask order or state.");
+                Assert(store.Import(legacy) == 1 && !store.ReadAll().Contains("subtasks"), "Old backup changed shape.");
+                Assert(store.Import(backup) == 1 && store.ReadAll() == expected && store.History(Date) == revisions,
+                    "Subtask backup or history changed after restore.");
+                string bad = Path.Combine(folder, "invalid.json");
+                string encoded = File.ReadAllText(backup);
+                foreach (string broken in new[] { encoded.Replace("校对完成", ""), encoded.Replace(child, "{}") })
+                {
+                    File.WriteAllText(bad, broken);
+                    Reject(delegate { store.Import(bad); }, "Invalid subtask in current or historical data accepted.");
+                }
+                var all = new string[65];
+                for (int i=0; i<all.Length; ++i) all[i] = Child(i+1, new string('甲', 120), i%2==0);
+                foreach (string invalid in new[] { "null", "{}", "false", "[null]", "[{}]", Items(all),
+                    Items(child, child), Items(Child(0, "a", false)), Items(Child(2, "  ", true)),
+                    Items(Child(3, new string('x',121), false)), Items(WithSubtasks(child, "[]")),
+                    "[{\"id\":1,\"title\":\"a\"}]", "[{\"id\":1,\"title\":\"a\",\"done\":1}]",
+                    "[{\"id\":1.5,\"title\":\"a\",\"done\":true}]",
+                    "[{\"id\":1,\"title\":\"a\",\"done\":false,\"done\":true}]",
+                    "[{\"id\":2147483648,\"title\":\"a\",\"done\":true}]" })
+                {
+                    Reject(delegate { store.SaveDay(Date, Items(WithSubtasks(parent, invalid))); }, "Invalid subtask accepted.");
+                }
+                Array.Resize(ref all, 64);
+                string[] oversized = new string[11];
+                for (int i=0; i<oversized.Length; ++i)
+                    oversized[i] = WithSubtasks(Item("父项", null, 15, i+1), Items(all));
+                Reject(delegate { store.SaveDay(Date, Items(oversized)); }, "Subtasks bypassed the per-day size limit.");
+                Assert(store.ReadAll() == expected && store.History(Date) == revisions, "Rejected subtask changed stored data.");
+                store.SaveDay(Date, Json.Serialize(((Map)Latest(store)[0])["items"]));
+                Assert(store.ReadAll() == "{\"" + Date + "\":" + original + "}", "Single day subtask undo failed.");
+                store.SaveDay(Date, Items(oversized[0], WithSubtasks(Item("空", null, 15, 2), "[]")));
+                Assert(store.ReadAll().Contains(Items(all)) && store.ReadAll().Contains("\"subtasks\":[]"),
+                    "Empty or full subtask list lost.");
+            }
+        }
+
+        private static void ExerciseConcurrentSubtasks(string folder)
+        {
+            const string next = "2026-12-22";
+            string parent = Item("父项", null, 20, 1);
+            string a = Items(WithSubtasks(parent, Items(Child(1, "甲", true))));
+            string b = Items(WithSubtasks(parent, Items(Child(1, "乙", false))));
+            using (var first = new PlannerStore(folder))
+            using (var second = new PlannerStore(folder))
+            {
+                System.Threading.Tasks.Parallel.Invoke(
+                    delegate { first.SavePair(Date, a, next, b); },
+                    delegate { second.SavePair(next, a, Date, b); });
+                var current = (Map)Json.DeserializeObject(first.ReadAll());
+                string previous = Json.Serialize(((Map)Latest(first)[0])["items"]);
+                string previousNext = Json.Serialize(((Map)((object[])Json.DeserializeObject(second.History(next)))[0])["items"]);
+                Assert(((previous == a && previousNext == b) || (previous == b && previousNext == a)) &&
+                    Json.Serialize(current[Date]) == previousNext && Json.Serialize(current[next]) == previous,
+                    "Concurrent saves mixed subtask revisions.");
+            }
+        }
+
         private static void ExercisePair(string folder)
         {
             const string next = "2026-12-22";
-            string moving = Item("私人日程", 900, 45, 1);
-            string fixedTask = Item("通话", 945, 30, 2);
+            string moving = WithSubtasks(Item("私人日程", 900, 45, 1), Items(Child(1, "草稿", false)));
+            string fixedTask = WithSubtasks(Item("通话", 945, 30, 2), Items(Child(1, "准备", true)));
             string source = Items(moving), destination = Items(fixedTask);
             string both = Items(moving, fixedTask);
             string backup = Path.Combine(folder, "跨日.json");
@@ -163,6 +253,8 @@ namespace Shixi
                 Reject(delegate { store.SavePair(Date, "[]", "2026-02-29", both); }, "Accepted invalid date.");
                 Reject(delegate { store.SavePair(Date, "[]", next, Items(moving, Item("冲突", 920, 30, 2))); },
                     "Accepted overlap on the second day.");
+                Reject(delegate { store.SavePair(Date, "[]", next, Items(WithSubtasks(Item("无效", null, 5, 1), "[{}]"))); },
+                    "Invalid subtask on destination accepted.");
                 Assert(store.ReadAll() == before && store.History(Date) == "[]" && store.History(next) == "[]",
                     "Failed pair modified the calendar or history.");
 
@@ -180,7 +272,7 @@ namespace Shixi
                 Assert(store.History(Date) == oldFirst && store.History(next) == oldSecond, "Pair no-op added history.");
                 store.Export(backup);
 
-                store.SavePair(Date, source, next, destination);
+                store.SavePair(Date, Json.Serialize(a["items"]), next, Json.Serialize(b["items"]));
                 Assert(store.ReadAll() == before && store.History(Date) == oldFirst &&
                     ((object[])Json.DeserializeObject(store.History(next))).Length == 2, "Paired undo lost history.");
                 Assert(store.Import(backup) == 1 && store.ReadAll() == moved &&
@@ -221,6 +313,8 @@ namespace Shixi
             try
             {
                 Exercise(dir);
+                ExerciseSubtasks(Path.Combine(dir, "subtasks"));
+                ExerciseConcurrentSubtasks(Path.Combine(dir, "concurrent"));
                 ExercisePair(Path.Combine(dir, "pair"));
                 ExercisePairLimit(Path.Combine(dir, "capacity"));
                 Console.WriteLine("SQLite storage: {0} checks passed.", checks);

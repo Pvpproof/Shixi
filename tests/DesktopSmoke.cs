@@ -40,10 +40,14 @@ namespace Shixi {
     internal static class DesktopSmoke {
         static int status=1;
         static readonly string date=DateTime.Now.ToString("yyyy-MM-dd");
+        static readonly string yesterday=DateTime.Now.AddDays(-1).ToString("yyyy-MM-dd");
         static readonly string tomorrow=DateTime.Now.AddDays(1).ToString("yyyy-MM-dd");
         static bool dictated;
         internal static void Fail(string message){Console.Error.WriteLine(message);status=1;}
         internal static int Run(){
+            var legacy=Program.Json.Deserialize<Preferences>("{\"TimelineZoom\":130,\"Overview\":true}");
+            if(!legacy.SideDay||legacy.SideSplit!=42||!legacy.Overview||legacy.TimelineZoom!=130)
+                throw new InvalidDataException("Legacy view defaults failed");
             Program.Home=Path.Combine(Path.GetFullPath("build"),"smoke-"+Guid.NewGuid().ToString("N"));
             using (var store=new PlannerStore(Program.Home))
             using (var window=new PlannerWindow(store)){
@@ -57,10 +61,13 @@ namespace Shixi {
             }
             if(status!=0)return status;
             var prefs=Preferences.Read();
-            if(!prefs.Overview||prefs.TimelineZoom!=110)throw new InvalidDataException("View preferences were not persisted");
+            if(!prefs.Overview||prefs.TimelineZoom!=110||prefs.SideDay||prefs.SideSplit!=58)
+                throw new InvalidDataException("View preferences were not persisted");
             using (var verify=new PlannerStore(Program.Home)){
                 if(!verify.ReadAll().Contains("周报草稿")||!verify.ReadAll().Contains("本机专用"))throw new InvalidDataException("Reopen failed");
                 if(!verify.History(date).Contains("周报草稿"))throw new InvalidDataException("Missing history");
+                if(!verify.ReadAll().Contains("准备席卡")||!verify.ReadAll().Contains("准备材料"))
+                    throw new InvalidDataException("Checklist missing on reopen");
                 if(dictated&&!verify.ReadAll().Contains("和老师通话"))throw new InvalidDataException("Missing dictated entry");
             }
             Console.WriteLine("PASS WebView2, CSP, native bridge, window switch, SQLite reopen, history, offline settings");
@@ -79,10 +86,38 @@ namespace Shixi {
             await v.ExecuteScriptAsync("(function(){const f=document.querySelector('#editor');f.elements.title.value='"+title+"';f.elements.start.value='"+time+"';f.elements.mins.value=25;f.querySelector('.save').click()})()");
             await Until(v,"!document.querySelector('#modal').open && window.shixi.read('"+date+"').some(t=>t.title==='"+title+"')");
         }
+        static async Task Recall(WebView2 v){
+            await v.ExecuteScriptAsync("document.querySelector('[data-action=new]').click()");
+            await Until(v,"document.querySelector('#editor .sub-add')");
+            await v.ExecuteScriptAsync(@"(()=>{
+                const f=document.querySelector('#editor');
+                f.elements.title.value='准备开会内容';f.elements.start.value='10:00';
+                f.elements.date.value='"+yesterday+@"';
+                for(const title of ['准备席卡','准备材料']){
+                    f.querySelector('.sub-add').click();
+                    const box=f.querySelector('.sub-input');
+                    box.value=title;box.dispatchEvent(new Event('input',{bubbles:true}));
+                    f.querySelector('.sub-apply').click();
+                }
+                f.querySelector('.sub-check').click();f.querySelector('.save').click();
+            })()");
+            await Until(v,"document.documentElement.dataset.dateKey==='"+yesterday+"' && document.querySelector('#sideDay .with-progress')?.textContent.trim()==='1/2'");
+            await v.ExecuteScriptAsync("document.querySelector('#toolbar [data-action=today]').click();document.querySelector('#toolbar [data-action=recall]').click()");
+            await Until(v,"document.querySelector('#rc-query') && getComputedStyle(document.querySelector('.rc-panel')).display==='flex'");
+            await v.ExecuteScriptAsync("(()=>{const q=document.getElementById('rc-query');q.value='席卡';q.dispatchEvent(new Event('input'))})()");
+            await Until(v,"document.querySelector('.rc-hit mark')?.textContent==='席卡' && document.querySelector('.rc-title')?.textContent==='准备开会内容'");
+            await v.ExecuteScriptAsync("document.querySelector('.rc-item').click()");
+            await Until(v,"document.getElementById('editDay')?.value==='"+yesterday+"' && document.querySelectorAll('#editor .sub-check').length===2");
+            await v.ExecuteScriptAsync("document.querySelector('[data-action=from-recall]').click()");
+            await Until(v,"document.documentElement.dataset.dateKey==='"+date+"' && document.querySelector('#rc-query')?.value==='席卡'");
+            await v.ExecuteScriptAsync("document.querySelector('[data-rc=close]').click()");
+            Console.WriteLine("PASS WebView2 subtask progress, SQLite save, historical child lookup and return to filter");
+        }
         internal static async void Observe(PlannerWindow window,WebView2 v){
             try {
                 await Until(v,"document.documentElement.dataset.ready==='true'");
                 await Add(v,"周报草稿","14:00");await Add(v,"本机专用","");
+                await Recall(v);
                 await v.ExecuteScriptAsync("window.shixi.settings('"+date+"')");
                 await Until(v,"document.getElementById('sx-options').open && document.getElementById('sx-feed').value===''");
                 await v.ExecuteScriptAsync("document.getElementById('sx-tab-data').click();document.getElementById('sx-history').click()");
@@ -105,8 +140,15 @@ namespace Shixi {
                 await Until(v,"getComputedStyle(document.querySelector('.workspace')).display!='none'");
                 await Task.Delay(400);
                 using(var fs=File.Create(Path.GetFullPath(@"build\smoke.png")))await v.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,fs);
+                await Until(v,"window.shixi.view.sideDay===true&&window.shixi.view.sideSplit===42&&document.querySelector('[data-action=toggle-day]')");
+                await v.ExecuteScriptAsync("document.querySelector('[data-action=toggle-day]').click()");
+                await Until(v,"window.shixi.view.sideDay===false");
                 await v.ExecuteScriptAsync("document.querySelector('[data-action=\"zoom+\"]').click();document.querySelector('[data-action=outline]').click()");
-                await Until(v,"document.body.classList.contains('in-outline')");
+                await Until(v,"document.body.classList.contains('in-outline')&&window.shixi.view.zoom===110&&window.shixi.view.overview&&!window.shixi.view.sideDay");
+                await v.ExecuteScriptAsync("window.shixi.setView(110,true,true,0)");
+                await Until(v,"window.shixi.view.sideDay&&window.shixi.view.sideSplit===0");
+                await v.ExecuteScriptAsync("window.shixi.setView(110,true,false,58).then(()=>window.shixi.setView(110,true)).then(()=>window.legacyViewChecked=true)");
+                await Until(v,"window.legacyViewChecked&&!window.shixi.view.sideDay&&window.shixi.view.sideSplit===58");
                 status=0;window.Close();
             }catch(Exception e){Fail(e.ToString());Application.Exit();}
         }

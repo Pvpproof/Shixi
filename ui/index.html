@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light">
 <title>时隙</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="recall.css">
 </head>
 <body>
 <div class="workspace">
@@ -20,11 +21,19 @@
       <div id="zoom" class="row"></div>
     </footer>
   </main>
-  <aside class="drawer" id="drawer" aria-label="待安排与快速记录">
+  <aside class="drawer" id="drawer" aria-label="快速记录、待安排与全天日程">
     <div id="watch"></div>
     <div id="quick"></div>
-    <div class="drawer-head row" id="taskHead"></div>
-    <div class="task-box" id="tasks"></div>
+    <div id="sideLists">
+      <div class="drawer-head row" id="taskHead"></div>
+      <div class="task-box" id="tasks"></div>
+      <div id="dayDivider" role="separator" tabindex="0" hidden
+        aria-label="待安排列表高度" aria-orientation="horizontal" aria-controls="tasks sideDay"
+        aria-valuemin="0" aria-valuemax="80" aria-valuenow="42"
+        title="拖动或按上下键调整高度，双击还原"></div>
+      <div class="drawer-head row" id="dayHead" hidden></div>
+      <div id="sideDay" role="list" aria-label="全天日程" hidden></div>
+    </div>
     <div class="row foot-hint" id="hint"></div>
   </aside>
 </div>
@@ -37,6 +46,7 @@
 <script src="interpret.js"></script>
 <script src="scenery.js"></script>
 <script src="bridge.js"></script>
+<script src="recall.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

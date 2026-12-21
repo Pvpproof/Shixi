@@ -319,7 +319,30 @@ namespace Shixi
         {
             Require(!String.IsNullOrWhiteSpace(payload) && Utf8.GetByteCount(payload) <= DayLimit * 2,
                 "当天日程为空或内容过大。");
-            return Normalize(json.DeserializeObject(payload));
+            object parsed = json.DeserializeObject(payload);
+            Require(FieldCount(parsed) == MemberSeparators(payload), "日程中有重复字段或无效内容。");
+            return Normalize(parsed);
+        }
+
+        private static void ValidateTitle(Map item)
+        {
+            var title = Field(item, "title") as string;
+            Require(!String.IsNullOrWhiteSpace(title) && title.Length <= 120, "请输入 1 到 120 个字符的事项名称。");
+        }
+
+        private static void ValidateSubtasks(object value)
+        {
+            var children = value as object[];
+            Require(children != null && children.Length <= 64, "子事项格式有误，或数量超过 64 个。");
+            var ids = new HashSet<int>();
+            foreach (object raw in children)
+            {
+                var child = raw as Map;
+                Require(child != null && child.Count == 3, "子事项只能包含编号、名称和完成状态。");
+                Require(ids.Add(Integer(child, "id", 1, Int32.MaxValue)), "同一事项下的子事项编号不能重复。");
+                ValidateTitle(child);
+                Require(Field(child, "done") is bool, "子事项完成状态无效。");
+            }
         }
 
         private string Normalize(object value)
@@ -333,8 +356,7 @@ namespace Shixi
                 var task = raw as Map;
                 Require(task != null, "日程中包含无效事项。");
                 Require(ids.Add(Integer(task, "id", 1, Int32.MaxValue)), "同一天不能包含重复的事项编号。");
-                var title = Field(task, "title") as string;
-                Require(!String.IsNullOrWhiteSpace(title) && title.Length <= 120, "请输入 1 到 120 个字符的事项名称。");
+                ValidateTitle(task);
                 int duration = Integer(task, "mins", 1, 1440);
                 if (Field(task, "start") != null)
                 {
@@ -352,6 +374,11 @@ namespace Shixi
                 Require(Kinds.Contains(task["kind"] as string) && task["done"] is bool, "事项类型或完成状态无效。");
                 Integer(task, "tint", 1, 3);
                 int fields = 7;
+                if (task.ContainsKey("subtasks"))
+                {
+                    ValidateSubtasks(task["subtasks"]);
+                    fields++;
+                }
                 foreach (string key in new[] { "actual", "original" })
                 {
                     if (!task.ContainsKey(key)) continue;

@@ -22,11 +22,14 @@ namespace Shixi {
         readonly string publicKey;
         UpdateClient updater;
         UpdateOffer offer;
+        System.Threading.CancellationTokenSource download;
+        int downloadId;
+        bool exitAfterDownload;
         bool closeAnyway,ready,awaitingClose,changingWindow,networkBusy;
         readonly Timer closeTimeout=new Timer{Interval=4500};
         internal PlannerWindow(PlannerStore db){
             store=db;
-            foreach(string name in new[]{"index.html","style.css","app.js","interpret.js","scenery.js","planner.js","bridge.js","options.css"})
+            foreach(string name in new[]{"index.html","style.css","app.js","interpret.js","scenery.js","planner.js","bridge.js","options.css","recall.js","recall.css"})
                 assets[Origin+name]=Program.Resource(name);
             publicKey=Encoding.UTF8.GetString(Program.Resource("public.xml")).TrimStart('\uFEFF').Trim();
             Text="时隙"; BackColor=Color.White; WindowChrome.Attach(this); StartPosition=FormStartPosition.Manual;
@@ -51,6 +54,7 @@ namespace Shixi {
         }
         protected override async void OnLoad(EventArgs e){
             base.OnLoad(e);ApplyBounds();UpdateTray();
+            if(prefs.ReadFailed)MessageBox.Show(this,Preferences.ReadWarning+"\n\n"+Program.Home,"时隙设置",MessageBoxButtons.OK,MessageBoxIcon.Warning);
             try{
                 var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.Home,"WebView2"));
                 if(IsDisposed)return;
@@ -79,7 +83,7 @@ namespace Shixi {
                 core.WebMessageReceived+=OnMessage;
                 core.ProcessFailed+=delegate(object s,CoreWebView2ProcessFailedEventArgs a){
                     if(a.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited){
-                        CancelVoice();ready=false;
+                        CancelDownload();CancelVoice();ready=false;
                         if(MessageBox.Show(this,"界面进程已停止。重新载入最近写入磁盘的日程吗？","时隙",MessageBoxButtons.YesNo)==DialogResult.Yes)core.Reload();
                     }
                 };
@@ -145,10 +149,12 @@ namespace Shixi {
             Activate();view.Focus();
         }
         void PersistSettings(){
-            try{prefs.Save();}catch(IOException){MessageBox.Show(this,"窗口设置未能保存，请检查磁盘空间。","时隙");}
+            if(prefs.ReadFailed)return;
+            try{prefs.Save();}catch(IOException e){MessageBox.Show(this,e.Message,"时隙设置");}
         }
         void TryExit(){
             if(closeAnyway||awaitingClose)return;
+            if(download!=null){exitAfterDownload=true;CancelDownload();return;}
             if(networkBusy){MessageBox.Show(this,"当前操作结束后即可退出。","时隙");return;}
             if(!ready){closeAnyway=true;Close();return;}
             awaitingClose=true;closeTimeout.Start();Post(new{op="beforeExit"});
@@ -156,25 +162,86 @@ namespace Shixi {
         protected override void OnFormClosing(FormClosingEventArgs e){
             if(!closeAnyway&&e.CloseReason==CloseReason.UserClosing){
                 e.Cancel=true;
-                if(prefs.Tray){Hide();return;}
+                if(prefs.Tray){CancelDownload();Hide();return;}
                 if(!ready){closeAnyway=true;e.Cancel=false;}
                 else {TryExit();return;}
             }
-            Remember();PersistSettings();
+            CancelDownload();Remember();PersistSettings();
             base.OnFormClosing(e);
         }
         protected override void Dispose(bool disposing){
-            if(disposing){CancelVoice();tray.Visible=false;tray.Dispose();closeTimeout.Dispose();}
+            if(disposing){CancelDownload();CancelVoice();tray.Visible=false;tray.Dispose();closeTimeout.Dispose();}
             base.Dispose(disposing);
         }
         void Post(object message){
             if(!IsDisposed&&view.CoreWebView2!=null&&view.CoreWebView2.Source==Index)
                 view.CoreWebView2.PostWebMessageAsJson(Program.Json.Serialize(message));
         }
+        void CancelDownload(){
+            if(download!=null&&!download.IsCancellationRequested)download.Cancel();
+        }
+        async Task<object> DownloadUpdate(int request){
+            if(networkBusy||offer==null||awaitingClose)throw new InvalidOperationException("请先检查更新。");
+            networkBusy=true;
+            try{
+                // Avoid a nested modal loop inside the WebView2 message callback.
+                await Task.Yield();
+                if(IsDisposed||!Visible||!ready)return null;
+                var version=offer;
+                var client=updater;
+                string prompt=String.Format("下载并安装时隙 {0}（{1:F1} MiB）？\n验证成功后将退出应用并打开安装向导。",version.Version,version.Size/1048576.0);
+                if(MessageBox.Show(this,prompt,"时隙更新",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return null;
+                if(IsDisposed||!Visible||!ready)return null;
+                using(var stop=new System.Threading.CancellationTokenSource()){
+                    download=stop;downloadId=request;
+                    try{
+                        IProgress<int> progress=new Progress<int>(bytes=>{
+                            if(ready&&!IsDisposed&&download==stop&&!stop.IsCancellationRequested)
+                                Post(new{op="update-progress",id=request,received=bytes,total=version.Size});
+                        });
+                        string file=await Task.Run(()=>client.Download(version,Path.Combine(Program.Home,"Updates"),stop.Token,progress.Report));
+                        offer=null;
+                        // A cancel or close can arrive after the final rename, before this continuation.
+                        if(stop.IsCancellationRequested||IsDisposed||!ready||!Visible){
+                            try{File.Delete(file);Directory.Delete(Path.GetDirectoryName(file),false);}
+                            catch(IOException){}catch(UnauthorizedAccessException){}
+                            return new{cancelled=true,recheck=true};
+                        }
+                        Process.Start(new ProcessStartInfo{FileName=file,WorkingDirectory=Path.GetDirectoryName(file),UseShellExecute=false});
+                        closeAnyway=true;Close();return null;
+                    }catch(OperationCanceledException){
+                        if(!stop.IsCancellationRequested)throw;
+                        return new{cancelled=true,recheck=false};
+                    }finally{download=null;downloadId=0;}
+                }
+            }finally{
+                networkBusy=false;
+                if(exitAfterDownload&&!IsDisposed){
+                    exitAfterDownload=false;
+                    BeginInvoke(new Action(TryExit));
+                }
+            }
+        }
         object GetPrefs(){
             return new {mini=prefs.Mini,pin=prefs.Pin,tray=prefs.Tray,feed=prefs.Feed??"",version=Program.Version,
                 overview=prefs.Overview,zoom=prefs.TimelineZoom>=60&&prefs.TimelineZoom<=250?prefs.TimelineZoom:100,
+                sideDay=prefs.SideDay,sideSplit=prefs.SideSplit,
                 path=Program.Home,canUpdate=publicKey.Length>0};
+        }
+        void SetView(Dictionary<string,object> req){
+            int zoom=(int)req["zoom"];
+            if(zoom<60||zoom>250||zoom%10!=0)throw new ArgumentException("无效的时间轴比例。");
+            bool overview=(bool)req["overview"];
+            // An older client sends only zoom and overview. Validate all supplied fields before applying any.
+            object day,split;
+            bool hasDay=req.TryGetValue("sideDay",out day),hasSplit=req.TryGetValue("sideSplit",out split);
+            if(hasDay&&!(day is bool))throw new ArgumentException("无效的全天栏状态。");
+            if(hasSplit&&(!(split is int)||!Preferences.ValidSideSplit((int)split)))
+                throw new ArgumentException("无效的侧栏比例。");
+            // Persist with window bounds on close. Gestures do not write to disk.
+            prefs.Overview=overview;prefs.TimelineZoom=zoom;
+            if(hasDay)prefs.SideDay=(bool)day;
+            if(hasSplit)prefs.SideSplit=(int)split;
         }
         static string Field(Dictionary<string,object> req,string key){
             object val;
@@ -200,17 +267,13 @@ namespace Shixi {
                     case "voice-stop":if(recording!=null&&utterance==(int)req["session"])recording.Stop();break;
                     case "voice-cancel":if(utterance==(int)req["session"])CancelVoice();break;
                     case "mini":ToggleMini();result=GetPrefs();break;
-                    case "view":
-                        int zoom=(int)req["zoom"];
-                        if(zoom<60||zoom>250||zoom%10!=0)throw new ArgumentException("无效的时间轴比例。");
-                        // Persist with window bounds on close. Wheel gestures do not write to disk.
-                        prefs.Overview=(bool)req["overview"];prefs.TimelineZoom=zoom;break;
+                    case "view":SetView(req);break;
                     case "prefs":
                         if(networkBusy)throw new InvalidOperationException("请等待当前更新操作完成。");
                         string feed=Field(req,"feed").Trim();
                         if(feed.Length>0)feed=UpdateClient.ValidateBaseUrl(feed).AbsoluteUri;
-                        prefs.Feed=feed;prefs.Tray=(bool)req["tray"];prefs.Pin=(bool)req["pin"];
-                        prefs.Save();UpdateTray();TopMost=prefs.Pin&&prefs.Mini;offer=null;result=GetPrefs();break;
+                        prefs.SaveOptions(feed,(bool)req["pin"],(bool)req["tray"]);
+                        UpdateTray();TopMost=prefs.Pin&&prefs.Mini;offer=null;result=GetPrefs();break;
                     case "export":
                         using(var dlg=new SaveFileDialog{Title="导出本机日程",Filter="时隙备份 (*.json)|*.json",FileName="时隙备份-"+DateTime.Now.ToString("yyyyMMdd-HHmm")+".json",AddExtension=true,OverwritePrompt=true}){
                             if(dlg.ShowDialog(this)==DialogResult.OK){store.Export(dlg.FileName);result=true;}
@@ -232,24 +295,21 @@ namespace Shixi {
                         try{
                             updater=new UpdateClient(prefs.Feed,publicKey,Program.Version);
                             offer=await Task.Run(()=>updater.Check());
-                            if(offer!=null)result=new{version=offer.Version,notes=offer.Notes};
+                            if(offer!=null)result=new{version=offer.Version,notes=offer.Notes,size=offer.Size};
                         }finally{networkBusy=false;}
                         break;
                     case "download":
-                        if(networkBusy||offer==null)throw new InvalidOperationException("请先检查更新。");
-                        if(MessageBox.Show(this,"下载并安装时隙 "+offer.Version+"？验证成功后将退出应用并打开安装向导。","时隙更新",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)break;
-                        networkBusy=true;
-                        try{
-                            string file=await Task.Run(()=>updater.Download(offer,Path.Combine(Program.Home,"Updates")));
-                            if(IsDisposed)return;
-                            Process.Start(new ProcessStartInfo{FileName=file,WorkingDirectory=Path.GetDirectoryName(file),UseShellExecute=false});
-                            closeAnyway=true;Close();return;
-                        }finally{networkBusy=false;}
+                        result=await DownloadUpdate(id);
+                        if(IsDisposed||!ready)return;
+                        break;
+                    case "download-cancel":
+                        if(download!=null&&(int)req["download"]==downloadId)CancelDownload();
+                        break;
                     case "closing":
                         if(!awaitingClose)return;
                         closeTimeout.Stop();awaitingClose=false;
                         if(!(bool)req["saved"]){RestoreWindow();return;}
-                        if((bool)req["editing"]&&MessageBox.Show(this,"有一条尚未保存的事项。放弃编辑并退出吗？","时隙",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                        if((bool)req["editing"]&&MessageBox.Show(this,"有尚未保存的事项或小待办。放弃修改并退出吗？","时隙",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                         closeAnyway=true;Close();
                         return;
                     default:throw new ArgumentException("不支持此请求。");

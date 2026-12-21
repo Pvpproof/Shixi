@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Threading;
 using System.Net.Cache;
 using System.Security.Cryptography;
 using System.Text;
@@ -42,7 +43,7 @@ namespace Shixi
         private UpdateOffer latest;
 
         internal UpdateClient(string baseUrl, string publicKeyXml, string currentVersion)
-            : this(baseUrl, publicKeyXml, currentVersion, Get) { }
+            : this(baseUrl, publicKeyXml, currentVersion, null) { }
 
         // Test seam for exercising the signed protocol without a live network.
         internal UpdateClient(string baseUrl, string publicKeyXml, string currentVersion,
@@ -94,11 +95,14 @@ namespace Shixi
             return request;
         }
 
-        private static void Get(Uri address, int limit, Action<Stream> consume)
+        private static void Get(Uri address, int limit, Action<Stream> consume, CancellationToken token)
         {
             try
             {
-                using (HttpWebResponse response = (HttpWebResponse)CreateRequest(address).GetResponse())
+                var request = CreateRequest(address);
+                // Abort pending headers as well as blocked response reads.
+                using (token.Register(request.Abort))
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
                 {
                     if (response.StatusCode != HttpStatusCode.OK || response.ResponseUri != address)
                         throw new InvalidDataException("更新服务器未直接返回文件，已拒绝重定向或异常响应。");
@@ -110,30 +114,42 @@ namespace Shixi
             catch (WebException e)
             {
                 if (e.Response != null) e.Response.Close();
+                token.ThrowIfCancellationRequested();
                 throw new InvalidOperationException("更新服务器连接失败，请检查 HTTPS 地址、证书和网络。", e);
             }
         }
 
         // Bound the actual byte stream even when the server omits Content-Length.
-        private void Fetch(string name, int limit, Stream output)
+        private void Fetch(string name, int limit, Stream output, CancellationToken token, Action<int> progress)
         {
+            token.ThrowIfCancellationRequested();
             Uri address = new Uri(ValidateBaseUrl(baseUrl), name);
             Stopwatch clock = Stopwatch.StartNew();
-            receive(address, limit, delegate(Stream source)
+            Action<Stream> consume = delegate(Stream source)
             {
                 byte[] buffer = new byte[65536];
                 int size = 0;
+                long last = -100;
                 while (true)
                 {
+                    token.ThrowIfCancellationRequested();
                     if (clock.Elapsed.TotalSeconds > (name == "latest.json" ? 30 : 600))
                         throw new InvalidOperationException("下载超时，请稍后重试。");
                     int n = source.Read(buffer, 0, Math.Min(buffer.Length, limit - size + 1));
+                    token.ThrowIfCancellationRequested();
                     if (n == 0) return;
                     size += n;
                     if (size > limit) throw new InvalidDataException("返回内容超过预期大小，已取消下载。");
                     output.Write(buffer, 0, n);
+                    if (progress != null && (size == limit || clock.ElapsedMilliseconds - last >= 100))
+                    {
+                        last = clock.ElapsedMilliseconds;
+                        progress(size);
+                    }
                 }
-            });
+            };
+            if (receive == null) Get(address, limit, consume, token);
+            else receive(address, limit, consume);
         }
 
         private RSACryptoServiceProvider TrustedKey()
@@ -192,7 +208,7 @@ namespace Shixi
                 using (var rsa = TrustedKey())
                 using (var input = new MemoryStream())
                 {
-                    Fetch("latest.json", ManifestLimit, input);
+                    Fetch("latest.json", ManifestLimit, input, CancellationToken.None, null);
                     UpdateOffer offer = Verify(input.ToArray(), rsa);
                     Version version = ParseVersion(offer.Version);
                     if (version < installed) throw new InvalidDataException("服务器上的版本低于当前版本，已拒绝降级。");
@@ -208,8 +224,14 @@ namespace Shixi
         // Call only after the user has accepted the offer from Check on this instance.
         internal string Download(UpdateOffer offer, string targetDir)
         {
+            return Download(offer, targetDir, CancellationToken.None, null);
+        }
+
+        internal string Download(UpdateOffer offer, string targetDir, CancellationToken token, Action<int> progress)
+        {
             if (offer == null || !Object.ReferenceEquals(offer, latest))
                 throw new InvalidOperationException("更新信息已失效，请先重新检查。");
+            token.ThrowIfCancellationRequested();
             string folder = null;
             string part = null;
             bool complete = false;
@@ -222,13 +244,16 @@ namespace Shixi
                 part = file + ".part";
                 using (var to = new FileStream(part, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
                 {
-                    Fetch(offer.Filename, offer.Size, to);
+                    if (progress != null) progress(0);
+                    Fetch(offer.Filename, offer.Size, to, token, progress);
+                    token.ThrowIfCancellationRequested();
                     if (to.Length != offer.Size) throw new InvalidDataException("安装包未下载完整，请重试。");
                     to.Flush(true);
                     to.Position = 0;
                     using (SHA256 sha = SHA256.Create())
                     {
                         string actual = BitConverter.ToString(sha.ComputeHash(to)).Replace("-", "").ToLowerInvariant();
+                        token.ThrowIfCancellationRequested();
                         if (actual != offer.Sha256) throw new InvalidDataException("安装包校验失败，已拒绝安装。");
                     }
                     to.Position = 0;
@@ -237,14 +262,20 @@ namespace Shixi
                 var info = FileVersionInfo.GetVersionInfo(part);
                 if (info.ProductName != "Shixi" || info.FileVersion != offer.Version + ".0")
                     throw new InvalidDataException("安装包的产品或版本与清单不符。");
+                token.ThrowIfCancellationRequested();
                 File.Move(part, file);
                 complete = true;
                 latest = null;
                 return file;
             }
             catch (InvalidDataException) { throw; }
-            catch (InvalidOperationException) { throw; }
-            catch (Exception e) { throw new InvalidOperationException("下载失败，请检查网络和磁盘空间。", e); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e)
+            {
+                token.ThrowIfCancellationRequested();
+                if (e is InvalidOperationException) throw;
+                throw new InvalidOperationException("下载失败，请检查网络和磁盘空间。", e);
+            }
             finally
             {
                 if (!complete)

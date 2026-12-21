@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 [assembly: System.Reflection.AssemblyProduct("Shixi")]
@@ -48,13 +49,14 @@ namespace Shixi
         }
 
         private static byte[] Manifest(RSACryptoServiceProvider key, string version,
-            int size = -1, string schema = "shixi.windows-x64.1", bool corrupt = false)
+            int size = -1, string schema = "shixi.windows-x64.1", bool corrupt = false, byte[] content = null)
         {
+            content = content ?? Fixture;
             string hash;
             using (var sha = SHA256.Create())
-                hash = BitConverter.ToString(sha.ComputeHash(Fixture)).Replace("-", "").ToLowerInvariant();
+                hash = BitConverter.ToString(sha.ComputeHash(content)).Replace("-", "").ToLowerInvariant();
             var json = new JavaScriptSerializer();
-            var data = new { schema = schema, version = version, size = size == -1 ? Fixture.Length : size,
+            var data = new { schema = schema, version = version, size = size == -1 ? content.Length : size,
                 sha256 = hash, notes = "示例说明，保持离线。\n下行。" };
             byte[] payload = Encoding.UTF8.GetBytes(json.Serialize(data));
             byte[] sig = key.SignData(payload, "SHA256");
@@ -74,10 +76,49 @@ namespace Shixi
             string name = "ShixiSetup-" + expectedVersion + ".exe";
             Assert(origin.Requests.Count == 2 && origin.Requests[1] == Base + name, "same HTTPS host and directory");
             Assert(Path.IsPathRooted(file) && Path.GetFileName(file) == name, "download path");
-            Assert(Convert.ToBase64String(File.ReadAllBytes(file)) == Convert.ToBase64String(origin.Package), "exact bytes");
+            using (var sha = SHA256.Create())
+            using (var data = File.OpenRead(file))
+                Assert(Convert.ToBase64String(sha.ComputeHash(data)) == Convert.ToBase64String(sha.ComputeHash(origin.Package)), "exact bytes");
             Reject(() => client.Download(offer, folder), "offer reuse");
             File.Delete(file);
             Directory.Delete(Path.GetDirectoryName(file), false);
+        }
+
+        private static void CheckProgress(RSACryptoServiceProvider key)
+        {
+            // Trailing bytes make the test PE span several reads without changing its identity.
+            var large = new byte[Fixture.Length + 256 * 1024];
+            Fixture.CopyTo(large, 0);
+            var origin = new Origin { Package = large, Manifest = Manifest(key, "0.10.0", content: large) };
+            var client = new UpdateClient(Base, key.ToXmlString(false), "0.9.0", origin.Get);
+            var offer = client.Check();
+            Assert(offer.Size == large.Length, "signed byte count");
+            foreach (int when in new[] { -1, 0, 1, large.Length })
+            using (var stop = new CancellationTokenSource())
+            {
+                int before = origin.Requests.Count;
+                if (when == -1) stop.Cancel();
+                try
+                {
+                    client.Download(offer, folder, stop.Token, bytes => {
+                        if (when == 1 && bytes > 0) Assert(bytes < offer.Size, "intermediate progress");
+                        if (bytes >= when) stop.Cancel();
+                    });
+                    throw new Exception("Cancellation still published a file");
+                }
+                catch (OperationCanceledException e) { Assert(e.CancellationToken == stop.Token, "distinct cancellation"); }
+                Assert(origin.Requests.Count == before + (when > 0 ? 1 : 0), "no extra requests on cancel");
+                Assert(Directory.GetFileSystemEntries(folder).Length == 0, "no .part or directory after cancel");
+            }
+            var samples = new List<int>();
+            var path = client.Download(offer, folder, CancellationToken.None, samples.Add);
+            Assert(samples.Count >= 3 && samples[0] == 0 && samples[samples.Count - 1] == offer.Size, "complete progress");
+            for (int i = 1; i < samples.Count; i++) Assert(samples[i] > samples[i - 1], "monotone progress");
+            Assert(origin.Requests.Count == 4, "retry reuses checked manifest and makes one download");
+            Assert(new FileInfo(path).Length == large.Length, "whole file on retry");
+            Reject(() => client.Download(offer, folder), "no second download on success");
+            File.Delete(path);
+            Directory.Delete(Path.GetDirectoryName(path), false);
         }
 
         private static void Run(RSACryptoServiceProvider key)
@@ -98,6 +139,7 @@ namespace Shixi
 
             src.Manifest = Manifest(key, "0.10.0");
             CheckOrigin(src, publicKey, "0.10.0");
+            CheckProgress(key);
             var client = new UpdateClient(Base, publicKey, "0.9.0", src.Get);
             var offer = client.Check();
             Assert(offer.Notes == "示例说明，保持离线。\n下行。", "UTF-8 notes");
