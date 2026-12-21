@@ -15,13 +15,20 @@ $release = "sherpa-onnx-v$voiceVersion-win-x64-shared-MT-Release-no-tts-lib"
 $archive = Get-ShixiArtifact "sherpa-$voiceVersion-no-tts.tar.bz2" '50ACA0C9A534EBABEDFEEF3696BB92673AB099D90FC772948127A247ADAFE3F8' @(
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$voiceVersion/$release.tar.bz2"
 )
-# Git for Windows can put GNU tar first on PATH. It can interpret a drive letter
-# as a remote archive. Use the inbox bsdtar with relative paths and no stdin.
+# On Windows Server 2022 the inbox tar can hang in its external bzip2 helper.
+# Use the hosted runner's Python standard library there. Local builds still
+# use Windows tar with relative paths and do not require Python.
 function Expand-ShixiVoiceRuntime {
     $start = [Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = Join-Path ([Environment]::SystemDirectory) 'tar.exe'
     $start.WorkingDirectory = (Get-Location).Path
-    $start.Arguments = '-xf ".deps/{0}" -C build/app --strip-components 2 "{1}/lib/sherpa-onnx-c-api.dll" "{1}/lib/onnxruntime.dll"' -f [IO.Path]::GetFileName($archive), $release
+    $archiveName = [IO.Path]::GetFileName($archive)
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $start.FileName = (Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        $start.Arguments = '-I -S -B tools/unpack_voice.py ".deps/{0}" "{1}"' -f $archiveName, $release
+    } else {
+        $start.FileName = Join-Path ([Environment]::SystemDirectory) 'tar.exe'
+        $start.Arguments = '-xf ".deps/{0}" -C build/app --strip-components 2 "{1}/lib/sherpa-onnx-c-api.dll" "{1}/lib/onnxruntime.dll"' -f $archiveName, $release
+    }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardInput = $true
@@ -34,7 +41,7 @@ function Expand-ShixiVoiceRuntime {
             $extract.Kill()
             throw 'Voice runtime extraction timed out after 45 s.'
         }
-        if ($extract.ExitCode -ne 0) { throw "Voice runtime extraction failed (tar exit $($extract.ExitCode))." }
+        if ($extract.ExitCode -ne 0) { throw "Voice runtime extraction failed (exit $($extract.ExitCode))." }
     } finally { $extract.Dispose() }
     Write-Host "[deps] Voice runtime extracted ($($watch.Elapsed.TotalSeconds.ToString('F1')) s)"
 }
