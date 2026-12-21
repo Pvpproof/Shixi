@@ -105,7 +105,7 @@ if ($Test) {
     & .\tests\SendUpdateTests.ps1
     Invoke-ShixiCompiler /target:exe /out:build\CaptureTests.exe native\VoiceCapture.cs tests\CaptureTests.cs
     Invoke-ShixiTest 'build\CaptureTests.exe'
-    Invoke-ShixiCompiler /target:exe /out:build\SpeechTests.exe native\VoiceCapture.cs native\LocalSpeech.cs tests\SpeechTests.cs
+    Invoke-ShixiCompiler /target:exe /out:build\SpeechTests.exe native\VoiceCapture.cs native\LocalSpeech.cs tools\VoicePacket.cs tests\SpeechTests.cs
     Write-Host "[test] Offline speech recognition"
     & .\build\SpeechTests.exe $payload
     if ($LASTEXITCODE -ne 0) { throw 'Offline recognition failed.' }
@@ -141,7 +141,7 @@ if ($Smoke) {
     Invoke-ShixiCompiler /target:exe /out:build\ChromeTests.exe @shared native\WindowChrome.cs tests\ChromeTests.cs
     Invoke-ShixiTest 'build\ChromeTests.exe'
     $speech = (Get-ChildItem -Path "$env:windir\Microsoft.NET\assembly\GAC_MSIL\System.Speech" -Recurse -Filter System.Speech.dll | Select-Object -First 1).FullName
-    Invoke-ShixiCompiler /target:exe /define:SYNTH "/r:$speech" /out:build\SpeechSynthTests.exe native\VoiceCapture.cs native\LocalSpeech.cs tests\SpeechTests.cs
+    Invoke-ShixiCompiler /target:exe /define:SYNTH "/r:$speech" /out:build\SpeechSynthTests.exe native\VoiceCapture.cs native\LocalSpeech.cs tools\VoicePacket.cs tests\SpeechTests.cs
     & .\build\SpeechSynthTests.exe $payload
     if ($LASTEXITCODE -ne 0) { throw 'Speech test failed.' }
     Invoke-ShixiCompiler /define:SMOKE /target:exe "/r:$speech" /out:build\app\DesktopSmoke.exe @app tests\DesktopSmoke.cs

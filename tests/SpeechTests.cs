@@ -11,6 +11,33 @@ using System.Speech.AudioFormat;
 namespace Shixi {
     static class SpeechTests {
         static string Folder;
+        static void CheckPcmHeader() {
+            foreach (bool bom in new[]{false,true}) {
+                // Include valid lengths beginning with EF and EF BB. Only a full BOM is skipped.
+                foreach (int count in new[]{0,1,0xef,0xbbef,16000,320000,320001,-1}) {
+                    using (var bytes = new MemoryStream()) {
+                        using (var writer = new BinaryWriter(bytes, System.Text.Encoding.UTF8, true)) {
+                            if (bom) writer.Write(new byte[]{0xef,0xbb,0xbf});
+                            writer.Write(count);
+                            writer.Write((short)0x5a7d);
+                        }
+                        bytes.Position = 0;
+                        using (var input = new BinaryReader(bytes)) {
+                            if (Speech.VoicePacket.ReadSampleCount(input) != count || input.ReadInt16() != 0x5a7d)
+                                throw new Exception("Incorrect PCM length or first sample offset.");
+                        }
+                    }
+                }
+            }
+            foreach (int n in new[]{0,1,2,3,4,5,6}) {
+                var data = new byte[]{0xef,0xbb,0xbf,0x80,0x3e,0,0};
+                using (var input = new BinaryReader(new MemoryStream(data,0,n))) {
+                    try { Speech.VoicePacket.ReadSampleCount(input); throw new Exception("Truncated input accepted."); }
+                    catch (EndOfStreamException) { }
+                }
+            }
+            Console.WriteLine("PASS 23 PCM header checks including UTF-8 preamble, boundaries and truncation");
+        }
         static string Read(short[] samples) {
             using(var decoder=new LocalSpeech(Folder)) {
                 var text=decoder.Decode(samples).GetAwaiter().GetResult();
@@ -19,6 +46,7 @@ namespace Shixi {
             }
         }
         static void Main(string[] args) {
+            CheckPcmHeader();
             Folder=Path.GetFullPath(args[0]);
             using(var cancelled=new LocalSpeech(Folder)) { }
             short[] silence=new short[16000];

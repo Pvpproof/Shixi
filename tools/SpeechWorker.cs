@@ -29,7 +29,7 @@ namespace Shixi.Speech {
             config.ModelConfig.Tokens = "tokens.txt";
             using (var model = new OfflineRecognizer(config))
             using (var input = new BinaryReader(Console.OpenStandardInput())) {
-                int count = input.ReadInt32();
+                int count = VoicePacket.ReadSampleCount(input);
                 if (count <= 0 || count > 20 * 16000) return 2;
                 var pcm = new float[count];
                 try {

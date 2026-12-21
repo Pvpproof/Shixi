@@ -70,5 +70,5 @@ foreach ($name in @('tokens.txt','model.int8.onnx')) {
         Copy-Item -LiteralPath $path -Destination $target -Force
     }
 }
-Invoke-ShixiCompiler /target:exe /out:build\app\Shixi.Speech.exe /r:build\app\sherpa-onnx.dll build\Version.g.cs tools\SpeechWorker.cs
+Invoke-ShixiCompiler /target:exe /out:build\app\Shixi.Speech.exe /r:build\app\sherpa-onnx.dll build\Version.g.cs tools\SpeechWorker.cs tools\VoicePacket.cs
 $voiceFiles = @('Shixi.Speech.exe','sherpa-onnx.dll','sherpa-onnx-c-api.dll','onnxruntime.dll','model.int8.onnx','tokens.txt')
