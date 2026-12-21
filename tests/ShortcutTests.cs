@@ -118,6 +118,17 @@ namespace Shixi.Setup {
         // Inspect the saved link independently of LauncherLinks. Only edit the
         // fixture when testing custom arguments, never invoke a shortcut.
         static void InspectLink(string path,string target,bool customize=false){
+            // Windows Script Host may read filenames through the ANSI code page.
+            // Inspect a disposable ASCII-named copy, leaving the real name to
+            // the production Unicode reader. Only copy a deliberate edit back.
+            string copy=Path.Combine(Path.GetDirectoryName(target),"inspect-"+Guid.NewGuid().ToString("N")+".lnk");
+            File.Copy(path,copy);
+            try{
+                InspectCopy(copy,target,customize);
+                if(customize)File.Copy(copy,path,true);
+            }finally{File.Delete(copy);}
+        }
+        static void InspectCopy(string path,string target,bool customize){
             dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
             try{
                 dynamic link=shell.CreateShortcut(path);
@@ -208,6 +219,39 @@ namespace Shixi.Setup {
                 File.ReadAllText(other)=="other fixture","Cleanup modified a target or left a link.");
         }
 
+        // Include characters outside common single- and double-byte code pages,
+        // even on a Chinese machine where the product name alone round-trips.
+        static void ExerciseUnicode(string folder){
+            string unicode=Path.Combine(folder,"潮汐-\U0001F30A");
+            string current=Path.Combine(unicode,"时汐.lnk"),legacy=Path.Combine(unicode,"时隙.lnk");
+            string target=Path.Combine(folder,"Shixi.exe"),nested=Path.Combine(unicode,"Shixi.exe");
+            Directory.CreateDirectory(unicode);
+            try{
+                var links=LauncherLinks.Shell(unicode,target,"桌面");
+                Require(links.Install(delegate{})=="时汐"&&links.HasShortcut,"Unicode link directory.");
+                InspectLink(current,target,true);
+                string custom=Snapshot(current);
+                Require(!links.HasShortcut,"Unicode link with arguments treated as owned.");
+                Require(links.Install(delegate{})=="时汐 (Shixi)"&&links.HasShortcut,"Unicode fallback.");
+                links.Remove();
+                Require(Snapshot(current)==custom,"Changed a customized Unicode shortcut.");
+                File.Delete(current);
+
+                File.WriteAllText(nested,"fixture");
+                links=LauncherLinks.Shell(unicode,nested,"桌面");
+                Require(links.Install(delegate{})=="时汐"&&links.HasShortcut,"Unicode target.");
+                File.Move(current,legacy);
+                string original=Snapshot(legacy);
+                Require(links.HasShortcut&&links.Install(delegate{})=="时汐"&&
+                    !File.Exists(legacy)&&Snapshot(current)==original,"Unicode migration changed link.");
+                links.Remove();
+                Require(!File.Exists(current)&&File.ReadAllText(nested)=="fixture","Unicode uninstall.");
+            }finally{
+                foreach(string file in Directory.GetFiles(unicode))File.Delete(file);
+                Directory.Delete(unicode,false);
+            }
+        }
+
         [STAThread]
         static int Main(){
             string folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"links-"+Guid.NewGuid().ToString("N"));
@@ -216,7 +260,8 @@ namespace Shixi.Setup {
                 Exercise(folder);
                 DesktopDefaults(folder);
                 ExerciseShell(folder);
-                Console.WriteLine("PASS isolated menu and desktop defaults, restore, real .lnk, collisions, rollback and uninstall");
+                ExerciseUnicode(folder);
+                Console.WriteLine("PASS isolated menu and desktop defaults, restore, real .lnk, Unicode, collisions, rollback and uninstall");
                 return 0;
             }catch(Exception e){
                 Console.Error.WriteLine("FAIL shortcut tests: "+e.GetType().Name+" "+e.Message);

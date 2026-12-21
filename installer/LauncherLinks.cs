@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
 
 namespace Shixi {
     // Install a verified launcher before touching any previous one. The reader only
@@ -28,27 +30,54 @@ namespace Shixi {
             return Shell(Environment.GetFolderPath(Environment.SpecialFolder.Programs),mainFile,"开始菜单");
         }
         internal static LauncherLinks Shell(string folder,string target,string location){
-            return new LauncherLinks(folder,target,path=>{
-                dynamic link=OpenShortcut(path);
-                try{return String.IsNullOrEmpty((string)link.Arguments)?(string)link.TargetPath:null;}
-                finally{Marshal.FinalReleaseComObject((object)link);}
-            },location);
+            return new LauncherLinks(folder,target,ReadPlainShortcut,location);
         }
-        static object OpenShortcut(string path){
-            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
-            try{return shell.CreateShortcut(path);}
-            finally{Marshal.FinalReleaseComObject((object)shell);}
+
+        // WScript.Shell can lose characters outside the ANSI code page when
+        // opening an existing .lnk. Use Unicode for both the filename and fields.
+        [ComImport,Guid("00021401-0000-0000-C000-000000000046")]
+        class ShellLink {}
+        [ComImport,Guid("000214F9-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellLinkW {
+            [PreserveSig] int GetPath([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,int size,IntPtr data,uint flags);
+            void GetIDList(out IntPtr id);
+            void SetIDList(IntPtr id);
+            void GetDescription([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder text,int size);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string text);
+            void GetWorkingDirectory([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir,int size);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+            [PreserveSig] int GetArguments([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder args,int size);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+            void GetHotkey(out ushort key);
+            void SetHotkey(ushort key);
+            void GetShowCmd(out int cmd);
+            void SetShowCmd(int cmd);
+            void GetIconLocation([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder icon,int size,out int index);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string icon,int index);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path,uint reserved);
+            void Resolve(IntPtr window,uint flags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+        }
+        static string ReadPlainShortcut(string path){
+            var link=(IShellLinkW)new ShellLink();
+            try{
+                ((IPersistFile)link).Load(path,0); // STGM_READ, never Resolve or launch.
+                var buffer=new StringBuilder(32768);
+                if(link.GetArguments(buffer,buffer.Capacity)!=0||buffer.Length!=0)return null;
+                const uint SLGP_RAWPATH=4;
+                return link.GetPath(buffer,buffer.Capacity,IntPtr.Zero,SLGP_RAWPATH)==0?buffer.ToString():null;
+            }finally{Marshal.FinalReleaseComObject(link);}
         }
         internal string Install(Action register){
             return Install(path=>{
-                dynamic link=OpenShortcut(path);
+                var link=(IShellLinkW)new ShellLink();
                 try{
-                    link.TargetPath=mainFile;
-                    link.WorkingDirectory=Path.GetDirectoryName(mainFile);
-                    link.IconLocation=mainFile+",0";
-                    link.Description="打开时汐";
-                    link.Save();
-                }finally{Marshal.FinalReleaseComObject((object)link);}
+                    link.SetPath(mainFile);
+                    link.SetWorkingDirectory(Path.GetDirectoryName(mainFile));
+                    link.SetIconLocation(mainFile,0);
+                    link.SetDescription("打开时汐");
+                    ((IPersistFile)link).Save(path,true);
+                }finally{Marshal.FinalReleaseComObject(link);}
             },register);
         }
 
