@@ -8,6 +8,7 @@ namespace Shixi {
     // Install a verified launcher before touching any previous one. The reader only
     // returns targets of plain shortcuts (no custom command-line arguments).
     sealed class LauncherLinks {
+        internal const string IconName="Shixi.Prism.ico";
         readonly string directory,mainFile,current,alternate,legacy,location;
         readonly Func<string,string> readTarget;
 
@@ -52,33 +53,73 @@ namespace Shixi {
             void SetHotkey(ushort key);
             void GetShowCmd(out int cmd);
             void SetShowCmd(int cmd);
-            void GetIconLocation([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder icon,int size,out int index);
+            [PreserveSig] int GetIconLocation([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder icon,int size,out int index);
             void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string icon,int index);
             void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path,uint reserved);
             void Resolve(IntPtr window,uint flags);
             void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
         }
+        static string PlainTarget(IShellLinkW link){
+            var buffer=new StringBuilder(32768);
+            if(link.GetArguments(buffer,buffer.Capacity)!=0||buffer.Length!=0)return null;
+            const uint SLGP_RAWPATH=4;
+            return link.GetPath(buffer,buffer.Capacity,IntPtr.Zero,SLGP_RAWPATH)==0?buffer.ToString():null;
+        }
         static string ReadPlainShortcut(string path){
             var link=(IShellLinkW)new ShellLink();
             try{
                 ((IPersistFile)link).Load(path,0); // STGM_READ, never Resolve or launch.
-                var buffer=new StringBuilder(32768);
-                if(link.GetArguments(buffer,buffer.Capacity)!=0||buffer.Length!=0)return null;
-                const uint SLGP_RAWPATH=4;
-                return link.GetPath(buffer,buffer.Capacity,IntPtr.Zero,SLGP_RAWPATH)==0?buffer.ToString():null;
+                return PlainTarget(link);
             }finally{Marshal.FinalReleaseComObject(link);}
         }
+        [DllImport("shell32.dll",ExactSpelling=true,CharSet=CharSet.Unicode)]
+        static extern void SHChangeNotify(int change,uint flags,string path,IntPtr unused);
+
+        // Upgrade only the former default (Shixi.exe,0). Load and save the
+        // original ShellLink so hotkeys, working directory and metadata survive.
+        void RefreshDefaultIcon(string path,string icon){
+            var before=new FileInfo(path);
+            if(!before.Exists||(before.Attributes&FileAttributes.ReparsePoint)!=0)return;
+            string temp=Path.Combine(directory,".Shixi-"+Guid.NewGuid().ToString("N")+".lnk");
+            try{
+                var link=(IShellLinkW)new ShellLink();
+                try{
+                    var file=(IPersistFile)link;
+                    file.Load(path,0);
+                    if(!String.Equals(PlainTarget(link),mainFile,StringComparison.OrdinalIgnoreCase))return;
+                    int index;
+                    var source=new StringBuilder(32768);
+                    if(link.GetIconLocation(source,source.Capacity,out index)!=0||index!=0||
+                       (source.Length>0&&!String.Equals(source.ToString(),mainFile,StringComparison.OrdinalIgnoreCase)))return;
+                    link.SetIconLocation(icon,0);
+                    file.Save(temp,false);
+                }finally{Marshal.FinalReleaseComObject(link);}
+                var after=new FileInfo(path);
+                if(after.Exists&&after.Length==before.Length&&after.LastWriteTimeUtc==before.LastWriteTimeUtc&&
+                   Owned(temp)&&Owned(path))File.Replace(temp,path,null);
+            }finally{File.Delete(temp);}
+        }
         internal string Install(Action register){
-            return Install(path=>{
+            string icon=Path.Combine(Path.GetDirectoryName(mainFile),IconName);
+            if(!File.Exists(icon))icon=mainFile;
+            string name=Install(path=>{
                 var link=(IShellLinkW)new ShellLink();
                 try{
                     link.SetPath(mainFile);
                     link.SetWorkingDirectory(Path.GetDirectoryName(mainFile));
-                    link.SetIconLocation(mainFile,0);
+                    link.SetIconLocation(icon,0);
                     link.SetDescription("打开时汐");
                     ((IPersistFile)link).Save(path,true);
                 }finally{Marshal.FinalReleaseComObject(link);}
             },register);
+            // Registration is committed. A locked existing link should keep
+            // working even when we cannot refresh its artwork this time.
+            string installed=Path.Combine(directory,name+".lnk");
+            try{
+                if(icon!=mainFile)RefreshDefaultIcon(installed,icon);
+                SHChangeNotify(0x2000,5,installed,IntPtr.Zero); // UPDATEITEM, PATHW. Never flush the global icon cache.
+            }catch(Exception ex){if(!IsShellFailure(ex))throw;}
+            return name;
         }
 
         internal bool HasShortcut {get{return Owned(current)||Owned(alternate)||Owned(legacy);}}

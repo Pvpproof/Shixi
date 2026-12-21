@@ -86,7 +86,7 @@ Write-Host "[build] Generating icon and compiling Shixi $version ($($PSVersionTa
 Invoke-ShixiCompiler /target:exe /out:build\Icon.exe /reference:System.Drawing.dll tools\Icon.cs
 & .\build\Icon.exe 'tools\Shixi.png' 'build\Shixi.ico'
 if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed' }
-$shared = @('/win32manifest:native\windows.manifest','/win32icon:build\Shixi.ico','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','build\Version.g.cs')
+$shared = @('/win32manifest:native\windows.manifest','/win32icon:build\Shixi.ico','/resource:build\Shixi.ico,Shixi.Prism.ico','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','build\Version.g.cs')
 . .\tools\BundleSpeech.ps1
 $launchers = @('/r:Microsoft.CSharp.dll','installer\LauncherLinks.cs')
 $app = $shared + $launchers + @('/resource:native\public.xml,public.xml','tools\VoicePacket.cs')
@@ -121,7 +121,7 @@ if ($Test) {
     Invoke-ShixiTest 'build\UpdateTests.exe'
     Invoke-ShixiCompiler /target:exe /r:System.Web.Extensions.dll /out:build\RepairSourceTests.exe native\Updates.cs installer\RepairSource.cs tests\RepairSourceTests.cs
     Invoke-ShixiTest 'build\RepairSourceTests.exe'
-    Invoke-ShixiCompiler /target:exe /out:build\ShortcutTests.exe @launchers tests\ShortcutTests.cs
+    Invoke-ShixiCompiler /target:exe /out:build\ShortcutTests.exe '/resource:build\Shixi.ico,Shixi.Prism.ico' @launchers tests\ShortcutTests.cs
     Invoke-ShixiTest 'build\ShortcutTests.exe'
     Write-Host "[test] Signed release transport with offline fixtures"
     & .\tests\SendUpdateTests.ps1
@@ -143,7 +143,9 @@ if (-not $AppOnly) {
     Write-Host "[build] Packaging installer and ZIP"
     $appZip = Join-Path $PSScriptRoot "dist\Shixi-$version-windows-x64.zip"
     Copy-Item -LiteralPath docs\VoiceNotices.txt -Destination $payload -Force
-    Invoke-ShixiCompiler /target:winexe /define:REMOVE_ONLY /r:System.IO.Compression.dll /out:build\app\Shixi.Remove.exe @shared @launchers native\WindowChrome.cs installer\Setup.cs
+    # The uninstaller has a native icon but never renders the managed setup dialog.
+    $removeArgs = @($shared | Where-Object { $_ -ne '/resource:build\Shixi.ico,Shixi.Prism.ico' })
+    Invoke-ShixiCompiler /target:winexe /define:REMOVE_ONLY /r:System.IO.Compression.dll /out:build\app\Shixi.Remove.exe @removeArgs @launchers native\WindowChrome.cs installer\Setup.cs
     $wanted = @('Shixi.exe','Shixi.exe.config','WebView2Loader.dll','LICENSE.txt')+$dlls+$voiceFiles+@('VoiceNotices.txt','Shixi.Remove.exe')
     $package = [IO.Compression.ZipFile]::Open($appZip+'.new',[IO.Compression.ZipArchiveMode]::Create)
     try {

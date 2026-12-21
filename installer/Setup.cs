@@ -24,6 +24,9 @@ namespace Shixi.Setup {
             "Shixi.Speech.exe","sherpa-onnx.dll","sherpa-onnx-c-api.dll","onnxruntime.dll",
             "model.int8.onnx","tokens.txt","VoiceNotices.txt",RemoveName
         };
+        // The icon is a managed setup resource, not another ZIP entry or
+        // repair download. Stage and roll it back with the payload.
+        static readonly string[] InstalledFiles=Files.Concat(new[]{LauncherLinks.IconName}).ToArray();
         static readonly Version BuildVersion=Assembly.GetExecutingAssembly().GetName().Version;
 #if INSTALL_TEST
         static readonly string Fixture=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"it-"+Guid.NewGuid().ToString("N").Substring(0,12));
@@ -64,6 +67,12 @@ namespace Shixi.Setup {
 #endif
 
 #if !REMOVE_ONLY
+        static Stream OpenIcon(){
+            var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(LauncherLinks.IconName);
+            if(stream==null)throw new InvalidDataException("安装图标缺失，请重新下载安装包。");
+            return stream;
+        }
+
         // Microsoft WebView2 Evergreen, 64-bit Windows. Either scope can supply the runtime.
         // https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution
         static bool HasRuntime(Func<string,string> readVersion){
@@ -217,10 +226,13 @@ namespace Shixi.Setup {
                     if(phase!=null)phase("正在解压应用文件");
 #endif
                     Extract(stage,embedded,n=>report(start+(94-start)*n/94),cancel);
+                    using(var icon=OpenIcon())
+                    using(var output=new FileStream(Path.Combine(stage,LauncherLinks.IconName),FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                        icon.CopyTo(output);
                     // Once replacements begin, finish the transaction or restore the old files.
                     cancel.ThrowIfCancellationRequested();
                     report(95);
-                    foreach(string name in replace){
+                    foreach(string name in replace.Concat(new[]{LauncherLinks.IconName})){
                         string to=Path.Combine(Root,name),fresh=Path.Combine(stage,name);
                         if(File.Exists(to)){
                             if((File.GetAttributes(to)&FileAttributes.ReparsePoint)!=0)throw new IOException("目标文件为链接。");
@@ -239,7 +251,7 @@ namespace Shixi.Setup {
                         if(File.Exists(old))File.Replace(old,to,null);
                         else File.Delete(to);
                     }
-                    foreach(string name in Files){
+                    foreach(string name in InstalledFiles){
                         File.Delete(Path.Combine(stage,name));File.Delete(Path.Combine(stage,name+".old"));
                     }
                     Directory.Delete(stage,false);
@@ -268,7 +280,7 @@ namespace Shixi.Setup {
 
         static void RegisterUninstall(bool desktop){
             using(var k=Registry.CurrentUser.CreateSubKey(RegistryKeyName)){
-                k.SetValue("DisplayIcon",MainFile+",0");k.SetValue("InstallLocation",Root);
+                k.SetValue("DisplayIcon",Path.Combine(Root,LauncherLinks.IconName)+",0");k.SetValue("InstallLocation",Root);
                 k.SetValue("NoModify",1,RegistryValueKind.DWord);k.SetValue("NoRepair",1,RegistryValueKind.DWord);
                 k.SetValue("UninstallString","\""+Uninstaller+"\" /uninstall");
                 k.SetValue("DisplayVersion",BuildVersion.ToString(3));
@@ -299,9 +311,9 @@ namespace Shixi.Setup {
             var accent=contrast?SystemColors.Highlight:Color.FromArgb(51,100,232);
             var ink=contrast?SystemColors.WindowText:Color.FromArgb(32,37,49);
             var muted=contrast?ink:Color.FromArgb(98,106,123);
-            using(var icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath))
-            using(var mark=new Icon(icon,64,64))
-            using(var bitmap=mark.ToBitmap())
+            using(var stream=OpenIcon())
+            using(var icon=new Icon(stream,64,64))
+            using(var bitmap=icon.ToBitmap())
             using(var font=new Font("Microsoft YaHei UI",10F))
             using(var title=new Font(font.FontFamily,17F,FontStyle.Bold))
             using(var meta=new Font(font.FontFamily,9F))
@@ -312,7 +324,7 @@ namespace Shixi.Setup {
                 form.Font=font;
                 form.FormBorderStyle=FormBorderStyle.FixedDialog;form.MaximizeBox=false;form.MinimizeBox=false;
                 form.StartPosition=FormStartPosition.CenterScreen;form.Text=reopen?"时汐已安装":action+"时汐";
-                form.Icon=icon;form.ShowIcon=false;form.ForeColor=ink;
+                form.Icon=icon;form.ShowIcon=true;form.ForeColor=ink;
                 form.BackColor=contrast?SystemColors.Window:Color.White;
                 Shixi.WindowChrome.Attach(form);
                 var image=new PictureBox{Left=margin,Top=24,Width=52,Height=52,Image=bitmap,SizeMode=PictureBoxSizeMode.Zoom};
@@ -442,7 +454,7 @@ namespace Shixi.Setup {
                 if(AssemblyName.GetAssemblyName(Uninstaller).Version!=BuildVersion)
                     throw new InvalidOperationException("时汐版本已改变，请从 Windows 设置重新卸载。");
 #endif
-                foreach(string name in Files)File.Delete(Path.Combine(Root,name));
+                foreach(string name in InstalledFiles)File.Delete(Path.Combine(Root,name));
 #if !INSTALL_TEST
                 Menu().Remove();
                 try{Desktop().Remove();}
@@ -472,6 +484,12 @@ namespace Shixi.Setup {
         static void Require(bool ok,string reason){if(!ok)throw new Exception(reason);}
 #if !INCREMENTAL
         static void CheckInstalled(){
+            using(var icon=OpenIcon())
+            using(var copy=new MemoryStream()){
+                icon.CopyTo(copy);
+                Require(copy.Length>0&&File.ReadAllBytes(Path.Combine(Root,LauncherLinks.IconName)).SequenceEqual(copy.ToArray()),
+                    "Installed icon differs from the setup resource.");
+            }
             using(var package=Assembly.GetExecutingAssembly().GetManifestResourceStream("package.zip"))
             using(var zip=new ZipArchive(package,ZipArchiveMode.Read)){
                 foreach(string name in Files){
@@ -506,6 +524,8 @@ namespace Shixi.Setup {
             string userFile=Path.Combine(Root,"keep.txt");
             File.WriteAllText(data,"calendar");File.WriteAllText(prefs,"settings");File.WriteAllText(userFile,"personal");
             string license=Path.Combine(Root,"LICENSE.txt");
+            string icon=Path.Combine(Root,LauncherLinks.IconName);
+            File.WriteAllText(icon,"previous icon");
             File.WriteAllText(license,"before");File.WriteAllText(Uninstaller,"legacy");
             // A sharing violation half way through should also restore the app.
             using(File.Open(license,FileMode.Open,FileAccess.Read,FileShare.None)){
@@ -517,7 +537,7 @@ namespace Shixi.Setup {
                 Install(n=>{if(n==99)throw new IOException("simulated");});
                 throw new Exception("Expected rollback.");
             }catch(IOException e){if(e.Message!="simulated")throw;}
-            Require(File.ReadAllText(license)=="before"&&File.ReadAllText(Uninstaller)=="legacy"&&
+            Require(File.ReadAllText(icon)=="previous icon"&&File.ReadAllText(license)=="before"&&File.ReadAllText(Uninstaller)=="legacy"&&
                 AssemblyName.GetAssemblyName(MainFile).Version==oldVersion,"Old files were not restored.");
             Require(Files.Skip(6).Where(n=>n!=RemoveName).All(n=>!File.Exists(Path.Combine(Root,n))),"New file not rolled back.");
             Require(!Directory.EnumerateDirectories(Root).Any(),"Staging directory left behind.");

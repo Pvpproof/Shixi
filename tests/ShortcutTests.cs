@@ -149,6 +149,82 @@ namespace Shixi.Setup {
         }
         static string Snapshot(string path){return Convert.ToBase64String(File.ReadAllBytes(path));}
 
+        static string CheckIcon(string path,string expected,int index=0,string setIcon=null,string setKey=null,string key=null){
+            string copy=Path.Combine(Path.GetDirectoryName(path),"icon-"+Guid.NewGuid().ToString("N")+".lnk");
+            string hotkey;
+            File.Copy(path,copy);
+            try{
+                dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+                try{
+                    dynamic link=shell.CreateShortcut(copy);
+                    try{
+                        string icon=(string)link.IconLocation;
+                        int comma=icon.LastIndexOf(',');
+                        Require(comma>0&&String.Equals(icon.Substring(0,comma),expected,StringComparison.OrdinalIgnoreCase)&&
+                            icon.Substring(comma+1).Trim()==index.ToString(),"Wrong icon source: "+icon);
+                        if(key!=null)Require(String.Equals((string)link.Hotkey,key,StringComparison.OrdinalIgnoreCase),"Lost hotkey.");
+                        if(setIcon!=null)link.IconLocation=setIcon;
+                        if(setKey!=null)link.Hotkey=setKey;
+                        if(setIcon!=null||setKey!=null)link.Save();
+                        hotkey=(string)link.Hotkey;
+                    }finally{Marshal.FinalReleaseComObject((object)link);}
+                }finally{Marshal.FinalReleaseComObject((object)shell);}
+                if(setIcon!=null||setKey!=null)File.Copy(copy,path,true);
+                return hotkey;
+            }finally{File.Delete(copy);}
+        }
+
+        static void ExerciseIcons(string folder){
+            string target=Path.Combine(folder,"Shixi.exe"),current=Path.Combine(folder,"时汐.lnk");
+            string legacy=Path.Combine(folder,"时隙.lnk"),alternate=Path.Combine(folder,"时汐 (Shixi).lnk");
+            string icon=Path.Combine(folder,"Shixi.Prism.ico"),custom=Path.Combine(folder,"user.ico");
+            var links=LauncherLinks.Shell(folder,target,"桌面");
+            // No icon file yet: reproduce the previous release's executable icon.
+            links.Install(delegate{});
+            string key=CheckIcon(current,target,setKey:"CTRL+ALT+F7");
+            Require(!String.IsNullOrEmpty(key),"Hotkey fixture was not saved.");
+            string before=Snapshot(current);
+            File.WriteAllText(icon,"fixture");
+            Reject(()=>links.Install(Fail));
+            Require(Snapshot(current)==before,"Failed registration rewrote an existing shortcut.");
+            links.Install(delegate{});
+            CheckIcon(current,icon,key:key);
+            before=Snapshot(current);
+            links.Install(delegate{});
+            Require(Snapshot(current)==before,"Second icon repair rewrote an existing shortcut.");
+
+            // The same target with another icon path or index is a user choice.
+            File.WriteAllText(custom,"custom");
+            CheckIcon(current,icon,setIcon:custom+",0");
+            before=Snapshot(current);
+            links.Install(delegate{});
+            Require(Snapshot(current)==before,"Replaced a custom icon.");
+            CheckIcon(current,custom,setIcon:target+",1");
+            before=Snapshot(current);
+            links.Install(delegate{});
+            Require(Snapshot(current)==before,"Replaced a custom icon index.");
+            CheckIcon(current,target,1,target+",0");
+            File.Move(current,legacy);
+            links.Install(delegate{});
+            Require(!File.Exists(legacy),"Old brand shortcut survived migration.");
+            CheckIcon(current,icon,key:key);
+            links.Remove();
+
+            links.Install(delegate{});
+            CheckIcon(current,icon);
+            CheckIcon(current,icon,setIcon:target+",0");
+            InspectLink(current,target,true);
+            before=Snapshot(current);
+            links.Install(delegate{});
+            CheckIcon(alternate,icon);
+            links.Remove();
+            Require(Snapshot(current)==before&&!File.Exists(alternate),"Edited a shortcut with arguments.");
+            File.Delete(current);
+            File.Delete(icon);
+            File.Delete(custom);
+            Require(Directory.GetFiles(folder,"*.lnk").Length==0,"Icon staging left a shortcut behind.");
+        }
+
         static void ExerciseShell(string folder){
             string target=Path.Combine(folder,"Shixi.exe"),current=Path.Combine(folder,"时汐.lnk");
             string legacy=Path.Combine(folder,"时隙.lnk"),alternate=Path.Combine(folder,"时汐 (Shixi).lnk");
@@ -261,7 +337,8 @@ namespace Shixi.Setup {
                 DesktopDefaults(folder);
                 ExerciseShell(folder);
                 ExerciseUnicode(folder);
-                Console.WriteLine("PASS isolated menu and desktop defaults, restore, real .lnk, Unicode, collisions, rollback and uninstall");
+                ExerciseIcons(folder);
+                Console.WriteLine("PASS isolated menu and desktop defaults, prism icon upgrade, custom icons and hotkeys, real .lnk, Unicode, collisions, rollback and uninstall");
                 return 0;
             }catch(Exception e){
                 Console.Error.WriteLine("FAIL shortcut tests: "+e.GetType().Name+" "+e.Message);

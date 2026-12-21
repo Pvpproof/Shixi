@@ -47,7 +47,6 @@ namespace Shixi {
             automatic=new AutomaticUpdates(prefs,publicKey);
             updateTimer.Tick+=OnUpdateTimer;
             Activated+=delegate{ScheduleAutomaticCheck();};
-            Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             AutoScaleMode=AutoScaleMode.None;
             KeyPreview=true;
             var menu=new ContextMenuStrip();
@@ -55,7 +54,7 @@ namespace Shixi {
             menu.Items.Add("切换完整窗 / 迷你窗",null,delegate{RestoreWindow();ToggleMini();});
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出",null,delegate{TryExit();});
-            tray.ContextMenuStrip=menu;tray.Icon=Icon;tray.Text="时汐 · 日计划";
+            tray.ContextMenuStrip=menu;tray.Text="时汐 · 日计划";
 #if PREVIEW
             tray.Text=Text;
 #endif
@@ -159,6 +158,7 @@ namespace Shixi {
                 h=Math.Min(area.Height,Math.Max(MinimumSize.Height,h));
                 Bounds=new Rectangle(Math.Max(area.Left,Math.Min(x,area.Right-w)),Math.Max(area.Top,Math.Min(y,area.Bottom-h)),w,h);
                 TopMost=prefs.Pin&&prefs.Mini;
+                ApplyPrism();
             }finally{changingWindow=false;}
         }
         void ToggleMini(){
@@ -197,6 +197,7 @@ namespace Shixi {
                 CancelDownload();CancelVoice();tray.Visible=false;tray.Dispose();closeTimeout.Dispose();
             }
             base.Dispose(disposing);
+            if(disposing)DisposePrism();
         }
         void NotifyVisibility(){
             if(!ready||Disposing||IsDisposed)return;

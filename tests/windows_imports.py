@@ -1,7 +1,7 @@
 """Audit Windows x64 dependencies without loading any of the target binaries.
 
 Run after building, from the repository root:
-    python tests/windows_imports.py [--bootstrap dist/ShixiUpdate-0.2.7.exe]
+    python tests/windows_imports.py [--bootstrap dist/ShixiUpdate-0.2.8.exe]
 
 Checks regular/delay imports and managed references. Arbitrary LoadLibrary calls
 are outside the scope of a static import check.

@@ -46,6 +46,18 @@ namespace Shixi {
         public void Begin(){}
         public void Finish(){}
     }
+    internal sealed partial class PlannerWindow {
+        internal void VerifyPrism(){
+            const uint WM_GETICON=0x007F;
+            if(largePrism==null||smallPrism==null||Icon!=largePrism||tray.Icon!=smallPrism||
+               SendIconMessage(Handle,WM_GETICON,IntPtr.Zero,IntPtr.Zero)!=smallPrism.Handle||
+               SendIconMessage(Handle,WM_GETICON,new IntPtr(1),IntPtr.Zero)!=largePrism.Handle)
+                throw new InvalidDataException("Window or tray lost the embedded icon.");
+            if(!File.ReadAllBytes(Path.Combine("build","Shixi.ico")).SequenceEqual(prism))
+                throw new InvalidDataException("Window artwork differs from the release icon.");
+            Console.WriteLine("PASS embedded Prism window, caption and tray icons ({0}/{1}px)",largePrism.Width,smallPrism.Width);
+        }
+    }
     internal static class DesktopSmoke {
         static int status=1;
         static readonly string date=DateTime.Now.ToString("yyyy-MM-dd");
@@ -129,6 +141,7 @@ namespace Shixi {
         internal static async void Observe(PlannerWindow window,WebView2 v){
             try {
                 await Until(v,"document.documentElement.dataset.ready==='true'");
+                window.VerifyPrism();
                 foreach(var name in new[]{"dawn","day","dusk","night"}){
                     await v.ExecuteScriptAsync("window.setLakeScene('"+name+"',true);window.testLake=new Image();window.testLake.src='lake-"+name+".webp'");
                     await Until(v,"window.testLake.naturalWidth===1024 && document.querySelector('.scenery').dataset.lake==='"+name+"' && getComputedStyle(document.querySelector('.lake-plane')).backgroundImage.includes('lake-"+name+".webp')");
@@ -162,6 +175,7 @@ namespace Shixi {
                 await Until(v,"document.querySelector('#sx-versions details')");
                 await v.ExecuteScriptAsync("document.getElementById('sx-close').click();window.shixi.toggleMini()");
                 await Until(v,"window.innerWidth<=640 && document.querySelector('#mini .date-number')");
+                window.VerifyPrism();
 #if SYNTH
                 using(var synth=new SpeechSynthesizer())dictated=synth.GetInstalledVoices().Any(x=>x.Enabled&&x.VoiceInfo.Culture.Name=="zh-CN");
 #endif
