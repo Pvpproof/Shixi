@@ -13,8 +13,31 @@ internal static class PreferencesTests {
    Program.Home=home;
    string path=Path.Combine(home,"preferences.json");
    string old="{\"Tray\":false,\"Pin\":true,\"Feed\":\"https://reserved.example.invalid/updates/\"}";
+   const string official="https://www.psylovecl.com/shixi/";
+   Check(UpdateClient.ValidateBaseUrl(Preferences.OfficialFeed).AbsoluteUri==official,"official update directory");
+   Check(Preferences.Read(false).Feed==null,"new preview without an update key");
    var empty=Preferences.Read(); Check(!empty.ReadFailed&&empty.SideDay&&empty.SideSplit==42&&empty.Scene=="auto"&&empty.Motion&&empty.PauseSeconds==6,"new");
+   Check(empty.Feed==official&&!File.Exists(path),"a fresh install inherits the official feed without writing");
    empty.Save();Check(File.Exists(path),"create");
+   Check(Preferences.Read().Feed==official&&!File.ReadAllText(path).Contains("OfficialFeed"),"persist the effective feed, not the default constant");
+   foreach(var original in new[]{"{\"Tray\":true}", "{\"Tray\":true,\"Feed\":null}"}){
+     File.WriteAllText(path,original);
+     var inherited=Preferences.Read();
+     Check(inherited.Tray&&inherited.Feed==official&&!inherited.ReadFailed,"older install with unset feed");
+     Check(Preferences.Read(false).Feed==null&&File.ReadAllText(path)==original,"no migration writes or preview fallback");
+     inherited.SaveOptions(inherited.Feed,true,true,"night",false,10);
+     Check(Preferences.Read().Feed==official,"unrelated settings preserve inherited feed");
+   }
+   File.WriteAllText(path,"{\"Feed\":\"\",\"Pin\":true}");
+   var disabled=Preferences.Read();
+   Check(disabled.Feed==""&&disabled.Pin&&!disabled.ReadFailed,"earlier opt-out is not overwritten");
+   disabled.SaveOptions(official,true,true);
+   Check(Preferences.Read().Feed==official,"restore the official feed");
+   disabled.SaveOptions("",false,true);
+   var reopened=Preferences.Read();
+   Check(reopened.Feed==""&&reopened.Tray,"explicit clear survives restart");
+   reopened.SaveOptions(reopened.Feed,false,false,"dawn",true,3);
+   Check(Preferences.Read().Feed=="","changing other settings never re-enables updates");
    File.WriteAllText(path,old);
    var orig=Preferences.Read();Check(!orig.ReadFailed&&orig.Pin&&!orig.Tray&&orig.Feed=="https://reserved.example.invalid/updates/"&&orig.SideDay&&orig.SideSplit==42&&orig.Scene=="auto"&&orig.Motion&&orig.PauseSeconds==6,"0.2.0");
    Preferences locked;
@@ -65,7 +88,7 @@ internal static class PreferencesTests {
        fallback.WideBounds.Length==4&&fallback.WideBounds[2]==900,"bad optional controls preserve other settings");
    foreach(string invalid in new[]{"", "null", "{broken", "{\"Tray\":true,\"SideSplit\":{"}){
      File.WriteAllText(path,invalid);var fail=Preferences.Read();
-     Check(fail.ReadFailed,"malformed");Reject(()=>fail.Save());
+     Check(fail.ReadFailed&&fail.Feed==null,"malformed preferences do not pick an update source");Reject(()=>fail.Save());
      Check(File.ReadAllText(path)==invalid,"preserved invalid file");
    }
    File.Delete(path);Directory.Delete(home,false);

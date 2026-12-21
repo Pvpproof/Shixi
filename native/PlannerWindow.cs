@@ -15,7 +15,7 @@ namespace Shixi {
         const string Origin="https://app.shixi.invalid/";
         const string Index=Origin+"index.html";
         readonly PlannerStore store;
-        readonly Preferences prefs=Preferences.Read();
+        readonly Preferences prefs;
         readonly WebView2 view=new WebView2();
         readonly NotifyIcon tray=new NotifyIcon();
         readonly Dictionary<string,byte[]> assets=new Dictionary<string,byte[]>();
@@ -33,12 +33,15 @@ namespace Shixi {
             foreach(string name in new[]{"index.html","style.css","app.js","interpret.js","scenery.js","planner.js","bridge.js","options.css","recall.js","recall.css",
                 "scenery.css","passage.js","passage.css","lake-dawn.webp","lake-day.webp","lake-dusk.webp","lake-night.webp"})
                 assets[Origin+name]=Program.Resource(name);
-            publicKey=Encoding.UTF8.GetString(Program.Resource("public.xml")).TrimStart('\uFEFF').Trim();
             Text="时汐"; BackColor=Color.White; WindowChrome.Attach(this); StartPosition=FormStartPosition.Manual;
 #if PREVIEW
             Text+=" · 独立试用";
             publicKey=String.Empty;
+#else
+            try{publicKey=Encoding.UTF8.GetString(Program.Resource("public.xml")).TrimStart('\uFEFF').Trim();}
+            catch(FileNotFoundException){publicKey=String.Empty;}
 #endif
+            prefs=Preferences.Read(publicKey.Length>0);
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             AutoScaleMode=AutoScaleMode.None;
             KeyPreview=true;
@@ -242,11 +245,13 @@ namespace Shixi {
                 }
             }
         }
+        bool CanUpdate {get{return publicKey.Length>0&&!prefs.ReadFailed;}}
         object GetPrefs(){
             return new {mini=prefs.Mini,pin=prefs.Pin,tray=prefs.Tray,feed=prefs.Feed??"",version=Program.Version,
+                officialFeed=CanUpdate?Preferences.OfficialFeed:"",
                 overview=prefs.Overview,zoom=prefs.TimelineZoom>=60&&prefs.TimelineZoom<=250?prefs.TimelineZoom:100,
                 sideDay=prefs.SideDay,sideSplit=prefs.SideSplit,scene=prefs.Scene,motion=prefs.Motion,pauseSeconds=prefs.PauseSeconds,
-                path=Program.Home,canUpdate=publicKey.Length>0};
+                path=Program.Home,canUpdate=CanUpdate};
         }
         void SetView(Dictionary<string,object> req){
             int zoom=(int)req["zoom"];
@@ -291,8 +296,13 @@ namespace Shixi {
                     case "view":SetView(req);break;
                     case "prefs":
                         if(networkBusy)throw new InvalidOperationException("请等待当前更新操作完成。");
-                        string feed=Field(req,"feed").Trim();
-                        if(feed.Length>0)feed=UpdateClient.ValidateBaseUrl(feed).AbsoluteUri;
+                        string feed=prefs.Feed;
+                        object requestedFeed;
+                        if(CanUpdate&&req.TryGetValue("feed",out requestedFeed)){
+                            if(!(requestedFeed is string))throw new ArgumentException("无效的更新地址。");
+                            feed=((string)requestedFeed).Trim();
+                            if(feed.Length>0)feed=UpdateClient.ValidateBaseUrl(feed).AbsoluteUri;
+                        }
                         object motion,pause;
                         int seconds=req.TryGetValue("pauseSeconds",out pause)?(pause is int?(int)pause:6):prefs.PauseSeconds;
                         if(req.TryGetValue("motion",out motion)&&!(motion is bool))throw new ArgumentException("无效的动态效果设置。");
@@ -315,7 +325,7 @@ namespace Shixi {
                         Process.Start(new ProcessStartInfo{FileName=Program.Home,UseShellExecute=true});break;
                     case "check":
                         if(networkBusy)throw new InvalidOperationException("更新操作正在进行中。");
-                        if(String.IsNullOrWhiteSpace(prefs.Feed)||publicKey.Length==0)throw new InvalidOperationException("尚未配置更新源。");
+                        if(!CanUpdate||String.IsNullOrWhiteSpace(prefs.Feed))throw new InvalidOperationException("尚未配置更新源。");
                         networkBusy=true;offer=null;
                         try{
                             updater=new UpdateClient(prefs.Feed,publicKey,Program.Version);

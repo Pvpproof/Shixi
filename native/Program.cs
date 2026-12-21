@@ -88,11 +88,15 @@ namespace Shixi {
         internal static bool ValidSideSplit(int value){return value==0||(value>=20&&value<=80);}
         public int[] WideBounds {get;set;}
         public int[] SlimBounds {get;set;}
+        // Older clients wrote null when the update directory was never set.
+        // An empty string is a saved opt-out. Only a missing/null value inherits the default.
+        internal const string OfficialFeed="https://www.psylovecl.com/shixi/";
         public string Feed {get;set;}
         private static string FileName { get{return Path.Combine(Program.Home,"preferences.json");} }
         internal bool ReadFailed {get;private set;}
         internal const string ReadWarning="无法读取 preferences.json，已保留原文件。本次使用默认设置，设置修改不会保存。请检查文件后重新打开时汐。";
-        public static Preferences Read(){
+        public static Preferences Read(bool canUpdate=true){
+            string initialFeed=canUpdate?OfficialFeed:null;
             try{
                 var fields=Program.Json.DeserializeObject(File.ReadAllText(FileName)) as Dictionary<string,object>;
                 if(fields!=null){
@@ -101,10 +105,12 @@ namespace Shixi {
                     if(fields.TryGetValue("Scene",out value)&&!(value is string))fields.Remove("Scene");
                     if(fields.TryGetValue("Motion",out value)&&!(value is bool))fields.Remove("Motion");
                     if(fields.TryGetValue("PauseSeconds",out value)&&!(value is int))fields.Remove("PauseSeconds");
-                    return Program.Json.ConvertToType<Preferences>(fields);
+                    var loaded=Program.Json.ConvertToType<Preferences>(fields);
+                    if(loaded.Feed==null)loaded.Feed=initialFeed;
+                    return loaded;
                 }
-            }catch(FileNotFoundException){return new Preferences();}
-            catch(DirectoryNotFoundException){return new Preferences();}
+            }catch(FileNotFoundException){return new Preferences{Feed=initialFeed};}
+            catch(DirectoryNotFoundException){return new Preferences{Feed=initialFeed};}
             catch(Exception){} // Keep the schedule accessible even if settings are locked or unreadable.
             return new Preferences{ReadFailed=true};
         }

@@ -127,6 +127,7 @@
     busy=flag;
     for(const b of panel.querySelectorAll('button:not([data-locked]),input'))b.disabled=flag;
     panel.setAttribute('aria-busy',String(flag));
+    if(!flag)syncFeed();
   }
 
   const scenes=[['auto','随时间'],['dawn','晨雾'],['day','晴昼'],['dusk','晚霞'],['night','星夜']];
@@ -240,11 +241,14 @@
         <p class="sx-note">备份是明文 JSON 文件，请妥善保管。恢复前会自动备份现有日程。</p>
       </section>
       <section id="sx-updates" role="tabpanel" aria-labelledby="sx-tab-updates" hidden>
-        <h3><label for="sx-feed">更新服务器目录</label></h3>
+        <div class="row spread sx-feed-head">
+          <h3><label for="sx-feed">更新地址</label></h3>
+          <button type="button" id="sx-restore-feed" hidden>恢复官方地址</button>
+        </div>
         <div class="sx-group sx-source">
           <input type="url" id="sx-feed" aria-describedby="sx-feed-note" placeholder="https://example.com/shixi/" autocomplete="off" spellcheck="false">
-          <p id="sx-feed-note">填写 HTTPS 目录。留空并保存可关闭更新。</p>
-          <div class="sx-controls"><button id="sx-set">保存地址</button><button class="action" id="sx-check">检查更新</button></div>
+          <p id="sx-feed-note"></p>
+          <div class="sx-controls"><button id="sx-set" hidden>保存地址</button><button class="action" id="sx-check">检查更新</button></div>
         </div>
         <p class="sx-note">仅在点「检查更新」时获取版本信息，不发送日程。确认后才会下载并安装。</p>
         <section class="sx-group" id="sx-release" hidden>
@@ -279,8 +283,7 @@
         $('#'+button.getAttribute('aria-controls')).hidden = !chosen;
       }
       $('.sx-scroll').scrollTop = 0;
-      const dirty = tab.id==='sx-tab-updates' && $('#sx-feed').value.trim()!==prefs.feed;
-      showStatus(dirty?'地址修改后请点「保存地址」。':'');
+      showStatus('');
       tab.focus();
     }
     for (const button of tabs) button.onclick=()=>activate(button);
@@ -298,11 +301,51 @@
     $('#sx-versions').hidden=!show;
     $('#sx-history').setAttribute('aria-expanded',String(show));
   }
-  async function commitPrefs(){
-    const feed=$('#sx-feed').value.trim();
-    prefs=await call('prefs',{feed,pin:$('#sx-pin').checked,tray:$('#sx-tray').checked});
-    $('#sx-feed').value=prefs.feed;
-    $('#sx-release').hidden=true;
+  function syncFeed(){
+    const input=$('#sx-feed'), feed=input.value.trim(), official=prefs.officialFeed;
+    const dirty=feed!==prefs.feed, unavailable=prefs.canUpdate===false;
+    input.disabled=unavailable;
+    $('#sx-check').disabled=!prefs.canUpdate||!feed;
+    $('#sx-set').hidden=unavailable||!dirty;
+    $('#sx-restore-feed').hidden=unavailable||!official||(!dirty&&feed===official);
+    $('#sx-updates .sx-note').hidden=unavailable;
+    $('#sx-feed-note').textContent=unavailable?'此版本不支持在线更新。'
+      :dirty?(feed?'请保存新的 HTTPS 目录。':'保存空地址将关闭更新。')
+      :!feed?'更新已关闭。可填写 HTTPS 目录。'
+      :feed===official?'正在使用官方地址。清空并保存可关闭更新。'
+      :'填写 HTTPS 目录。清空并保存可关闭更新。';
+  }
+  function bindFeed(){
+    const input=$('#sx-feed'), save=$('#sx-set'), restore=$('#sx-restore-feed'), check=$('#sx-check');
+    input.value=prefs.feed;
+    syncFeed();
+    input.oninput=()=>{$('#sx-release').hidden=true;showStatus('');syncFeed();};
+    input.onkeydown=e=>{
+      if(e.key==='Enter'&&!e.isComposing&&!e.repeat&&!save.hidden){e.preventDefault();save.click();}
+    };
+    async function commitPrefs(feed){
+      prefs=await call('prefs',{feed,pin:$('#sx-pin').checked,tray:$('#sx-tray').checked});
+      input.value=prefs.feed;
+      $('#sx-release').hidden=true;
+    }
+    for(const button of [save,restore])button.onclick=()=>run(async()=>{
+      await commitPrefs(button===restore?prefs.officialFeed:input.value.trim());
+      showStatus(button===restore?'已恢复官方地址。':prefs.feed?'已保存更新地址。':'已关闭更新源。');
+    }).then(()=>{
+      if(panel.open)(!button.hidden?button:!check.disabled?check:!restore.hidden?restore:input).focus();
+    });
+    check.onclick=()=>run(async()=>{
+      const feed=input.value.trim();
+      if(!prefs.canUpdate||!feed)return;
+      $('#sx-release').hidden=true;
+      if(feed!==prefs.feed)await commitPrefs(feed);
+      showStatus('正在检查签名清单…');
+      const offer=await call('check');
+      if(!offer)return showStatus('当前已是最新版本。');
+      showRelease(offer);
+    }).then(()=>{
+      if(panel.open)($('#sx-release').hidden?check:$('#sx-install')).focus();
+    });
   }
   const today=()=>new Date().toLocaleDateString('sv-SE');
   function settings(dateKey){
@@ -312,19 +355,9 @@
     bindTabs();
     $('#sx-ver').textContent='时汐 '+prefs.version;
     bindGeneral();
-    $('#sx-feed').value=prefs.feed;
+    bindFeed();
     $('#sx-history').textContent='查看 '+selectedDate+' 的修改记录';
     $('#sx-close').onclick=()=>panel.close();
-    $('#sx-feed').oninput=()=>{$('#sx-release').hidden=true;showStatus('地址修改后请点「保存地址」。');};
-    $('#sx-set').onclick=()=>run(async()=>{await commitPrefs();showStatus(prefs.feed?'已保存更新地址。':'已关闭更新源。');});
-    $('#sx-check').onclick=()=>run(async()=>{
-      if(!$('#sx-feed').value.trim())throw Error('请先填写 HTTPS 更新目录。');
-      if(!prefs.canUpdate)throw Error('此版本未配置更新公钥。');
-      await commitPrefs();showStatus('正在检查签名清单…');
-      const offer=await call('check');
-      if(!offer)return showStatus('当前已是最新版本。');
-      showRelease(offer);
-    });
     $('#sx-install').onclick=()=>run(async()=>{
       await saved();
       if(window.shixiHasSubDraft?.())throw Error('有未保存的小待办。请先返回清单，按 Enter 保存后再更新。');

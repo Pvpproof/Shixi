@@ -7,9 +7,10 @@ const url=pathToFileURL(path.resolve(__dirname,'../ui/index.html')).href;
 
 function host(){
   let receive;
-  const prefs={feed:'https://example.invalid/test/',version:'0.5.0',canUpdate:true,pin:false,tray:false};
+  const prefs={feed:'https://example.invalid/test/',version:'0.5.0',canUpdate:true,pin:false,tray:false,
+    ...JSON.parse(new URL(location.href).searchParams.get('fixture')||'{}')};
   const stub=window.updates={
-    ops:[],id:0,offer:null,
+    prefs,ops:[],id:0,offer:null,failNext:'',
     send(data){receive({data});},
     progress(received,id=this.id){this.send({op:'update-progress',id,received,total:this.offer.size});},
     finish(result){this.send({id:this.id,ok:true,result});}
@@ -20,9 +21,13 @@ function host(){
     postMessage(msg){
       const {id,op}=msg;
       stub.ops.push(msg);
+      if(stub.failNext===op){
+        stub.failNext='';
+        return queueMicrotask(()=>stub.send({id,ok:false,error:'操作失败，请重试。'}));
+      }
       let result;
       switch(op){
-        case 'init':result={days:'{}',prefs};break;
+        case 'init':result={days:'{}',prefs:{...prefs}};break;
         case 'prefs':
           Object.assign(prefs,{feed:msg.feed,pin:msg.pin,tray:msg.tray});
           result={...prefs};
@@ -59,7 +64,7 @@ async function run(){
     };
     const layout=async()=>{
       assert.equal(await page.evaluate(()=>[...document.querySelectorAll(
-        '#sx-options,.sx-scroll,#sx-release,.sx-release-info,.sx-transfer'
+        '#sx-options,.sx-scroll,.sx-source,.sx-feed-head,.sx-controls,#sx-release,.sx-release-info,.sx-transfer'
       )].every(el=>el.scrollWidth<=el.clientWidth+1)),true,'Update UI overflow');
     };
     const start=async()=>{
@@ -101,6 +106,7 @@ async function run(){
     await press('End');
     assert.equal(await loc('updates').isVisible(),true);
     assert.deepEqual(await page.evaluate(()=>window.updates.ops.map(m=>m.op)),['init']);
+    assert.equal(await loc('restore-feed').isVisible(),false,'Legacy hosts have no default to restore');
 
     await check('增量更新\n优化待办列表的键盘操作。');
     assert.equal(await loc('release').locator('b').innerText(),'可用版本 0.5.1');
@@ -160,8 +166,96 @@ async function run(){
       const allowed={init:'id,op',prefs:'feed,id,op,pin,tray',check:'id,op',download:'id,op','download-cancel':'download,id,op'};
       assert.equal(keys,allowed[op]);
     }
+
+    const official='https://official.invalid/planner/', custom='https://custom.invalid/shixi/';
+    const ops=()=>page.evaluate(()=>window.updates.ops.map(m=>m.op));
+    const persisted=()=>page.evaluate(()=>window.updates.prefs);
+    const open=async values=>{
+      await page.goto(url+'?fixture='+encodeURIComponent(JSON.stringify(values)));
+      await page.waitForSelector('html[data-ready=true]');
+      await page.evaluate(()=>window.shixi.settings());
+      await loc('tab-updates').click();
+      assert.deepEqual(await ops(),['init']);
+      await layout();
+    };
+    const focus=async id=>assert.equal(await loc(id).evaluate(el=>document.activeElement===el),true,id);
+    const restore=loc('restore-feed');
+
+    await open({officialFeed:official,feed:official,pin:true});
+    assert.equal(await loc('feed').inputValue(),official);
+    assert.equal(await loc('set').isVisible(),false);
+    assert.equal(await restore.isVisible(),false);
+    await loc('check').click();
+    assert.deepEqual(await ops(),['init','check'],'No preference write on the default path');
+    await check('新版');
+    await page.evaluate(()=>{window.updates.failNext='check';});
+    await loc('check').click();
+    assert.equal(await loc('release').isVisible(),false,'A failed recheck invalidates any previous download');
+    await focus('check');
+    assert.match(await loc('feedback').innerText(),/重试/);
+
+    // A typed address is a draft. A rejected save must leave the text available to retry.
+    await loc('feed').fill(custom);
+    assert.equal(await restore.isVisible(),true);
+    await layout();
+    await page.evaluate(()=>{window.updates.failNext='prefs';});
+    await press('Enter');
+    assert.equal((await persisted()).feed,official);
+    assert.equal(await loc('feed').inputValue(),custom);
+    await focus('set');
+    await press('Enter');
+    assert.equal((await persisted()).feed,custom);
+    await focus('check');
+    assert.equal(await restore.isVisible(),true);
+    await loc('feed').fill('');
+    assert.equal(await loc('check').isDisabled(),true);
+    await loc('set').click();
+    await focus('restore-feed');
+    assert.equal((await persisted()).feed,'');
+    assert.deepEqual(await ops(),['init','check','check','check','prefs','prefs','prefs']);
+
+    // Simulate restart with a deliberately blank feed. Restoration is a local write only.
+    await open(await persisted());
+    assert.equal(await loc('feed').inputValue(),'');
+    assert.equal(await loc('check').isDisabled(),true);
+    assert.equal(await restore.isVisible(),true);
+    await page.evaluate(()=>{window.updates.failNext='prefs';});
+    await restore.click();
+    await focus('restore-feed');
+    assert.equal((await persisted()).feed,'');
+    assert.match(await loc('feedback').innerText(),/重试/);
+    await press('Enter');
+    assert.equal(await loc('feed').inputValue(),official);
+    assert.equal(await restore.isVisible(),false);
+    await focus('check');
+    assert.deepEqual(await ops(),['init','prefs','prefs']);
+    assert.equal((await persisted()).pin,true);
+    await loc('feed').fill('https://unfinished.invalid/');
+    await restore.click();
+    assert.equal(await loc('feed').inputValue(),official);
+    assert.deepEqual(await ops(),['init','prefs','prefs','prefs']);
+    await press('Enter');
+    assert.deepEqual(await ops(),['init','prefs','prefs','prefs','check']);
+
+    await open({officialFeed:official,feed:custom,tray:true});
+    await loc('check').click();
+    assert.deepEqual(await ops(),['init','check']);
+    await restore.click();
+    assert.equal((await persisted()).tray,true);
+    assert.equal((await persisted()).feed,official);
+    assert.deepEqual(await ops(),['init','check','prefs']);
+
+    await open({officialFeed:'',feed:'',canUpdate:false});
+    assert.equal(await loc('check').isDisabled(),true);
+    assert.equal(await restore.isVisible(),false);
+    assert.match(await loc('feed-note').innerText(),/不支持在线更新/);
+    await loc('tab-general').click();
+    await loc('pin').click();
+    await loc('tab-updates').click();
+    assert.equal(await loc('check').isDisabled(),true);
+    assert.deepEqual(await ops(),['init','prefs']);
     assert.equal(errors,0);
-    console.log('PASS offline update UI: marker, package size, progress, cancel, keyboard, privacy and compact layout');
+    console.log('PASS offline update UI: official/custom/disabled feeds, retry, privacy, package size, progress, cancel, keyboard and compact layout');
   } finally {
     await browser.close();
   }

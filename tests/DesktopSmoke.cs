@@ -73,6 +73,7 @@ namespace Shixi {
             }
             if(status!=0)return status;
             var prefs=Preferences.Read();
+            if(prefs.Feed!=Preferences.OfficialFeed)throw new InvalidDataException("Official update source not restored");
             if(!prefs.Overview||prefs.TimelineZoom!=110||prefs.SideDay||prefs.SideSplit!=58)
                 throw new InvalidDataException("View preferences were not persisted");
             using (var verify=new PlannerStore(Program.Home)){
@@ -137,7 +138,16 @@ namespace Shixi {
                 await Add(v,"周报草稿","14:00");await Add(v,"本机专用","");
                 await Recall(v);
                 await v.ExecuteScriptAsync("window.shixi.settings('"+date+"')");
-                await Until(v,"document.getElementById('sx-options').open && document.getElementById('sx-feed').value===''");
+                await Until(v,"document.getElementById('sx-options').open && document.getElementById('sx-feed').value==='https://www.psylovecl.com/shixi/'");
+                await v.ExecuteScriptAsync("document.getElementById('sx-tab-updates').click()");
+                await Until(v,"!document.getElementById('sx-check').disabled && document.getElementById('sx-check').getClientRects().length>0");
+                await v.ExecuteScriptAsync("(()=>{const f=document.getElementById('sx-feed');f.value='';f.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('sx-set').click()})()");
+                await Until(v,"document.getElementById('sx-feedback').textContent.includes('关闭更新源') && !document.getElementById('sx-restore-feed').disabled");
+                if(Preferences.Read().Feed!="")throw new InvalidDataException("Explicit feed opt-out was not persisted");
+                await v.ExecuteScriptAsync("document.getElementById('sx-restore-feed').click()");
+                await Until(v,"document.getElementById('sx-feed').value==='https://www.psylovecl.com/shixi/' && !document.getElementById('sx-check').disabled");
+                if(Preferences.Read().Feed!=Preferences.OfficialFeed)throw new InvalidDataException("Could not restore update preferences");
+                Console.WriteLine("PASS WebView2 default update directory, opt-out and one-click restore via native preferences");
                 await v.ExecuteScriptAsync("document.getElementById('sx-tab-data').click();document.getElementById('sx-history').click()");
                 await Until(v,"document.querySelector('#sx-versions details')");
                 await v.ExecuteScriptAsync("document.getElementById('sx-close').click();window.shixi.toggleMini()");

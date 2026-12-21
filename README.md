@@ -49,17 +49,21 @@
 
 </details>
 
-> 最新版 **0.2.5** 可从 [时汐官网](https://www.psylovecl.com/shixi/) 下载。以前叫「时隙」，英文名和正式版数据目录仍是 Shixi。仓库中的历史标签对应各自版本。第一次体验源码时，可以用下面的独立试用构建，和已有日程分开。
+> **时汐 0.2.6** 适用于 Windows 10 / 11 x64。[时汐官网](https://www.psylovecl.com/shixi/) 提供在线安装器。原名「时隙」，英文名和正式版数据目录仍是 Shixi。想先体验源码，可用下方的独立试用构建，和已有日程分开。
 
 ### 安装到自己的电脑
 
-适用于 Windows 10 / 11 x64。打开[在线安装器](https://www.psylovecl.com/shixi/ShixiSetup-0.2.5.exe)，点「安装并打开」。安装器本身不依赖 .NET，会检查并按需从微软获取 [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48) 与 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。Windows 可能要求管理员授权，若系统要求重启，重启后再打开安装包。
+打开[0.2.6 在线安装器](https://www.psylovecl.com/shixi/ShixiSetup-0.2.6.exe)，点「安装并打开」。安装器本身不依赖 .NET，会检查并按需从微软获取 [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48) 与 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。Windows 可能要求管理员授权，若系统要求重启，重启后再打开安装包。
 
-首次安装需下载约 206 MiB 的应用组件，另加缺少的微软运行环境。更新时通过校验的模型可以保留。应用已安装且还未配置更新时，在「设置 → 软件更新」填写 `https://www.psylovecl.com/shixi/` 后手动检查。
+安装器不到 1 MiB。首次安装还要下载约 206 MiB 的应用组件，缺少的微软运行时另计。更新时通过校验的模型可以保留。
+
+**0.2.6 正式版默认使用官方更新目录** `https://www.psylovecl.com/shixi/`。在「设置 → 软件更新」中点「检查更新」才会联网获取版本信息。升级会保留自定义地址和已保存的关闭状态。点「恢复官方地址」会立即保存，也可以编辑或清空地址后点「保存地址」。[查看更新设置说明](docs/使用指南.md#软件更新)。
+
+如果还在用 0.2.5 或更早版本，且更新地址为空，可以手动填入上面的目录后检查更新，或退出旧版后运行新版安装器。
 
 ## 架构图
 
-窗口、日程和识别都在 Windows 本机运行。实线表示日常操作，虚线表示用户主动检查更新或确认修复时的网络请求。
+窗口、日程和识别都在 Windows 本机运行。实线表示本机操作，虚线表示用户发起检查更新、安装或修复时的网络请求。
 
 ```mermaid
 flowchart TB
@@ -165,7 +169,7 @@ Windows 10 / 11 x64，准备 PowerShell 5.1 或 7、.NET Framework 4.8 编译器
 
 - 日程和修改记录位于 `planner.sqlite3`，偏好位于 `preferences.json`。可以恢复历史版本和导出 JSON。数据库和备份没有额外加密，请妥善保管。
 - 点击麦克风后才开始录音，音频通过本机管道传给识别进程。应用不保存音频文件，不上传日程、原始音频或识别文字。日常安排和识别可以断网使用。
-- 更新地址默认为空。在设置中填入 HTTPS 目录后，主动检查才请求签名清单，确认后下载更新。安装器会先校验可复用组件，修复下载另行确认。Windows 和 WebView2 的系统维护由各自运行时管理。
+- 启动应用、打开设置、保存或恢复更新地址都不会自动检查更新。只有手动点「检查更新」才获取签名清单，确认后才下载安装包。更新时缺失或损坏的组件会单独询问是否修复。独立试用版禁用更新。
 - [Windows 工作流](.github/workflows/windows.yml) 负责构建和测试。仓库只包含更新公钥。更新清单签名与 Windows Authenticode 发布者签名用途不同，此版未做 Authenticode 签名。
 
 语音组件的来源和许可见 [VoiceNotices.txt](docs/VoiceNotices.txt)。发行包还附带 WebView2 的 `LICENSE.txt`。
