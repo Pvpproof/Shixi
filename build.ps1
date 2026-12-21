@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 [CmdletBinding()]
-param([switch]$Test, [switch]$Smoke, [switch]$AppOnly)
+param([switch]$Test, [switch]$Smoke, [switch]$AppOnly, [string]$RepairBaseUrl = '')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Set-Location -LiteralPath $PSScriptRoot
@@ -101,6 +101,8 @@ if ($Test) {
     Invoke-ShixiCompiler /target:exe /r:System.Web.Extensions.dll /out:build\UpdateTests.exe native\Updates.cs tests\UpdateTests.cs
     Copy-Item -LiteralPath (Join-Path $payload 'Shixi.exe.config') -Destination 'build\UpdateTests.exe.config' -Force
     Invoke-ShixiTest 'build\UpdateTests.exe'
+    Invoke-ShixiCompiler /target:exe /r:System.Web.Extensions.dll /out:build\RepairSourceTests.exe native\Updates.cs installer\RepairSource.cs tests\RepairSourceTests.cs
+    Invoke-ShixiTest 'build\RepairSourceTests.exe'
     Write-Host "[test] Signed release transport with offline fixtures"
     & .\tests\SendUpdateTests.ps1
     Invoke-ShixiCompiler /target:exe /out:build\CaptureTests.exe native\VoiceCapture.cs tests\CaptureTests.cs
@@ -136,6 +138,7 @@ if (-not $AppOnly) {
         Invoke-ShixiTest 'build\InstallTests.exe'
     }
     Write-Host "Installer and ZIP created under dist."
+    . .\tools\BundleIncremental.ps1
 }
 if ($Smoke) {
     Invoke-ShixiCompiler /target:exe /out:build\ChromeTests.exe @shared native\WindowChrome.cs tests\ChromeTests.cs

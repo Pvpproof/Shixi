@@ -85,6 +85,15 @@ try {
         if ($info.ProductName -cne 'Shixi' -or $info.FileVersion -cne ($Version + '.0')) {
             throw '安装程序的产品名或文件版本与指定的发行版本不符。'
         }
+        if ($info.Comments -ceq 'Shixi incremental setup') {
+            if ($Notes -cnotmatch '\A增量更新(\r?\n|\z)') {
+                $Notes = ("增量更新" + [char]10 + $Notes).TrimEnd()
+            }
+            if ($Notes.Length -gt 2000) { throw '包含「增量更新」首行的更新说明不能超过 2000 个字符。' }
+        } elseif ($Notes -cmatch '\A增量更新(\r?\n|\z)') {
+            throw '完整安装包不能标记为增量更新。'
+        }
+        if ($info.Comments -ceq 'Shixi test setup') { throw '测试安装包不能用于发布。' }
         $byteLength = $inputStream.Length
         if ($byteLength -lt 2 -or $byteLength -gt 256MB -or $inputStream.ReadByte() -ne 77 -or $inputStream.ReadByte() -ne 90) {
             throw '安装包应为有效的 Windows 程序且不超过 256 MiB。'

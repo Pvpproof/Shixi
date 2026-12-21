@@ -1,0 +1,87 @@
+{
+  "version": "0.2.3",
+  "size": 216425472,
+  "sha256": "235648bc23bcdefcaec39dce0696afa76aff05d48128a1521799bdba26d00f45",
+  "files": [
+    {
+      "name": "model.int8.onnx",
+      "offset": 7868661,
+      "compressed": 208282034,
+      "size": 227330205,
+      "sha256": "90bc03034ae1bef9575f8cc798cd1519c8be8aa9e8b458a033e32017ff4d584c",
+      "packedSha256": "377c9e3825233bdce378abe3b251ec0685ab7cb007529c145eaeb478caf50021"
+    },
+    {
+      "name": "tokens.txt",
+      "offset": 216150735,
+      "compressed": 40396,
+      "size": 75354,
+      "sha256": "6c0e3b35cece259829e6cb5b8d90d13db88f61ea3a2953d11898e4b2bfd7a2e2",
+      "packedSha256": "29471b05fc3cfd0b9f5fa585d13b4934039235e81aa9a7749ff95778592cab26"
+    },
+    {
+      "name": "VoiceNotices.txt",
+      "offset": 216191177,
+      "compressed": 49694,
+      "size": 349206,
+      "sha256": "3a8337733d8f288aeeb17a8cfe5c394f8c1ce963a193af286c9accb48c08f243",
+      "packedSha256": "ed17f8a8ab9686f56d91158045afcf00f00c112f58c6a8966f32b812bcbe6935"
+    },
+    {
+      "name": "sherpa-onnx.dll",
+      "offset": 476364,
+      "compressed": 20465,
+      "size": 51200,
+      "sha256": "fb6d9fd3fe59923f74caf07185cf5acb8088a3098fdb4fa4fb89aaa59fc020d6",
+      "packedSha256": "9b6eb45bc0da8a87a465968f64da6fa02dd3b0fc9df370b83b430d5e8c24c0af"
+    },
+    {
+      "name": "sherpa-onnx-c-api.dll",
+      "offset": 496880,
+      "compressed": 1344554,
+      "size": 3098624,
+      "sha256": "02121ce74a994f188e839bdd67110a9eabc33bc26b2e03195499cf99fa4a50e4",
+      "packedSha256": "e1af99c13ab6dd5e22e376b23ac2c2c4060fb493020ded12cb443ab2b01aab8a"
+    },
+    {
+      "name": "onnxruntime.dll",
+      "offset": 1841479,
+      "compressed": 6027137,
+      "size": 16036864,
+      "sha256": "756c938b0f2d14c45c7ad469c6429041d7e905ee6c6ad6049aa67ce937567e97",
+      "packedSha256": "84211bf495f5c42c62f53d3603c6d8a045d3fc843b7e21477dc05b15b5bf25dc"
+    },
+    {
+      "name": "Microsoft.Web.WebView2.Core.dll",
+      "offset": 302847,
+      "compressed": 149770,
+      "size": 703840,
+      "sha256": "e0d7ce1a7cd11f5ba3ca15986eef8fee405b40b72aa69d0fa98030baa910b9e7",
+      "packedSha256": "4d360fcd8022698db2673e543aa96cfdebd395a15cdb6e101213d861ef3879f1"
+    },
+    {
+      "name": "Microsoft.Web.WebView2.WinForms.dll",
+      "offset": 452682,
+      "compressed": 20145,
+      "size": 38792,
+      "sha256": "8427511721a4cb7ada8d0e4466a46ef34106a20f9dfdf51f3ff0b12d969ec494",
+      "packedSha256": "3b6753d4fb24426e98d386b1cf27ee6d33e5c08ae5351a996b4a3ba3a9f44138"
+    },
+    {
+      "name": "WebView2Loader.dll",
+      "offset": 204197,
+      "compressed": 97767,
+      "size": 195424,
+      "sha256": "aab9cedc175f7c4173a864e4d8b5708ccde7a2bd5fd07ea7365e85944e6aaff3",
+      "packedSha256": "b241a2933121b17370c49b12c7c9856e22f324b9a24f3b7958c0c1521d27eefc"
+    },
+    {
+      "name": "LICENSE.txt",
+      "offset": 302005,
+      "compressed": 781,
+      "size": 1487,
+      "sha256": "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55",
+      "packedSha256": "035080257a32a9a0b99cab620195aa023d6b3f2facdee0ada0b7495bef7323e9"
+    }
+  ]
+}

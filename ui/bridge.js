@@ -63,7 +63,29 @@
   function showStatus(msg,error=false){
     const node=$('#sx-feedback');if(node){node.textContent=msg;node.classList.toggle('negative',error);}
   }
-  const mib=bytes=>(bytes/1048576).toFixed(1)+' MiB';
+  function downloadSize(bytes){
+    const kib=bytes/1024;
+    if(kib>=1024)return (kib/1024).toFixed(1)+' MiB';
+    if(!kib)return '0 KiB';
+    if(kib<1)return (kib<0.01?'< 0.01':Number(kib.toFixed(2)))+' KiB';
+    return kib.toFixed(1)+' KiB';
+  }
+  function showRelease({version,size,notes}){
+    // Only a standalone first line in the signed notes identifies an incremental installer.
+    const lines=notes.split(/\r?\n/);
+    const incremental=lines[0]==='增量更新';
+    if(incremental)lines.shift();
+    $('#sx-release b').textContent='可用版本 '+version;
+    $('#sx-incremental').hidden=$('#sx-reuse').hidden=!incremental;
+    $('#sx-size').textContent=downloadSize(size);
+    $('#sx-size').title=size.toLocaleString('zh-CN')+' 字节';
+    const body=$('#sx-notes');
+    body.textContent=incremental?lines.join('\n').trim():notes;
+    body.hidden=!body.textContent.trim();
+    $('#sx-release').hidden=false;
+    showStatus('更新清单签名已验证。');
+    $('#sx-release').scrollIntoView({block:'nearest'});
+  }
   function updateProgress({id,received,total}){
     const start=!transfer;
     transfer=id;
@@ -72,13 +94,16 @@
     line.hidden=false;
     const meter=$('#sx-meter');
     meter.max=total;meter.value=received;
-    $('#sx-amount').textContent=mib(received)+' / '+mib(total);
-    $('#sx-percent').textContent=Math.floor(100*received/total)+'%';
+    const amount=downloadSize(received)+' / '+downloadSize(total);
+    const percent=Math.floor(100*received/total)+'%';
+    $('#sx-amount').textContent=amount;
+    $('#sx-percent').textContent=percent;
+    meter.setAttribute('aria-valuetext',percent+'，'+amount);
     if(start){
       button.disabled=false;
       button.focus({preventScroll:true});
       showStatus('正在下载安装包…');
-      line.scrollIntoView({block:'nearest'});
+      $('#sx-release').scrollIntoView({block:'start'});
     }
     if(received===total)showStatus('正在校验安装包…');
   }
@@ -156,8 +181,10 @@
         </div>
         <p class="sx-note">仅在点「检查更新」时获取版本信息，不发送日程。确认后才会下载并安装。</p>
         <section class="sx-group" id="sx-release" hidden>
-          <div class="sx-release-info"><b></b><span id="sx-size"></span></div>
-          <p></p><button class="action" id="sx-install">下载并安装</button>
+          <div class="sx-release-info">
+            <b></b><span id="sx-incremental" hidden>增量更新</span>
+            <span class="sx-download">下载量 <span id="sx-size"></span></span>
+          </div>
           <div id="sx-progress" hidden>
             <progress id="sx-meter" aria-label="安装包下载进度" value="0" max="1"></progress>
             <div class="sx-transfer">
@@ -165,6 +192,9 @@
               <button id="sx-stop" type="button" disabled data-locked>取消下载</button>
             </div>
           </div>
+          <p id="sx-notes" hidden></p>
+          <div id="sx-reuse" hidden>语音模型完整时直接复用。若有缺失，会单独询问是否下载修复。</div>
+          <button class="action" id="sx-install">下载并安装</button>
         </section>
       </section>
     </div>
@@ -237,11 +267,7 @@
       await commitPrefs();showStatus('正在检查签名清单…');
       const offer=await call('check');
       if(!offer)return showStatus('当前已是最新版本。');
-      $('#sx-release b').textContent='可用版本 '+offer.version;
-      $('#sx-size').textContent=mib(offer.size);
-      $('#sx-release p').textContent=offer.notes;
-      $('#sx-release').hidden=false;
-      $('#sx-release').scrollIntoView({block:'nearest'});showStatus('更新清单签名已验证。');
+      showRelease(offer);
     });
     $('#sx-install').onclick=()=>run(async()=>{
       await saved();
@@ -257,6 +283,8 @@
         $('#sx-progress').hidden=true;
         $('#sx-install').hidden=false;
       }
+    }).then(()=>{
+      if(panel.open)$($('#sx-release').hidden?'#sx-check':'#sx-install').focus();
     });
     $('#sx-stop').onclick=cancelDownload;
     $('#sx-folder').onclick=()=>run(()=>call('folder'));

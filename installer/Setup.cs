@@ -14,7 +14,7 @@ using System.Collections.Generic;
 using Microsoft.Win32;
 
 namespace Shixi.Setup {
-    static class Installer {
+    static partial class Installer {
         const string RegistryKeyName=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\Shixi";
         const string RemoveName="Uninstall.exe", RemoveEntry="Shixi.Remove.exe";
         // Allowlist shared by setup and the small, separately compiled uninstaller.
@@ -62,20 +62,21 @@ namespace Shixi.Setup {
 #endif
 
 #if !REMOVE_ONLY
-        static void Extract(string stage,Action<int> report){
+        static void Extract(string stage,string[] names,Action<int> report,CancellationToken cancel){
             using(var package=Assembly.GetExecutingAssembly().GetManifestResourceStream("package.zip"))
             using(var zip=new ZipArchive(package,ZipArchiveMode.Read)){
-                var entries=Files.Select(name=>zip.GetEntry(name==RemoveName?RemoveEntry:name)).ToArray();
-                if(entries.Any(item=>item==null||item.Length<=0))throw new InvalidDataException("安装文件不完整，请重新下载安装包。");
+                var entries=names.Select(name=>zip.GetEntry(name==RemoveName?RemoveEntry:name)).ToArray();
+                if(entries.Length!=zip.Entries.Count||entries.Any(item=>item==null||item.Length<=0))throw new InvalidDataException("安装文件不完整，请重新下载安装包。");
                 long total=entries.Sum(item=>item.Length),done=0;
                 int shown=0;
                 byte[] buffer=new byte[128*1024];
-                for(int i=0;i<Files.Length;i++){
+                for(int i=0;i<names.Length;i++){
                     var item=entries[i];
                     using(var src=item.Open())
-                    using(var dst=File.Create(Path.Combine(stage,Files[i]))){
+                    using(var dst=new FileStream(Path.Combine(stage,names[i]),FileMode.CreateNew,FileAccess.Write,FileShare.None)){
                         int n;
                         while((n=src.Read(buffer,0,buffer.Length))>0){
+                            cancel.ThrowIfCancellationRequested();
                             dst.Write(buffer,0,n);done+=n;
                             int percent=(int)(done*94/total);
                             if(percent>shown){shown=percent;report(percent);}
@@ -86,20 +87,46 @@ namespace Shixi.Setup {
             }
         }
 
-        static void Install(Action<int> report){
+        static void Install(Action<int> report,Func<string,bool> approve=null,Action<string> phase=null,
+                            CancellationToken cancel=default(CancellationToken)){
             using(Reserve()){
                 CheckFolder();
                 if(File.Exists(MainFile)&&AssemblyName.GetAssemblyName(MainFile).Version>BuildVersion)
                     throw new InvalidOperationException("已安装较新的时隙，无法覆盖为旧版本。");
+                report(0);
+                string[] embedded=Files,replace=Files;
+                int start=0;
+#if INCREMENTAL
+                if(phase!=null)phase("正在核对本机组件");
+                using(var plan=new ComponentPlan(Root,Files,cancel)){
+                    embedded=plan.Embedded;
+                    replace=plan.Replaced;
+                    report(12);
+                    start=12;
+                    if(plan.RepairPrompt!=null){
+                        cancel.ThrowIfCancellationRequested();
+                        if(approve==null||!approve(plan.RepairPrompt))throw new OperationCanceledException();
+                        start=78;
+                    }
+#endif
+                cancel.ThrowIfCancellationRequested();
                 string stage=Path.Combine(Root,".stage-"+Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(stage);
                 var replaced=new Stack<string>();
                 bool committed=false;
                 try{
-                    report(0);
-                    Extract(stage,report);
+#if INCREMENTAL
+                    if(plan.RepairPrompt!=null){
+                        if(phase!=null)phase("正在补齐并校验组件");
+                        plan.Repair(stage,cancel,report);
+                    }
+                    if(phase!=null)phase("正在解压应用文件");
+#endif
+                    Extract(stage,embedded,n=>report(start+(94-start)*n/94),cancel);
+                    // Once replacements begin, finish the transaction or restore the old files.
+                    cancel.ThrowIfCancellationRequested();
                     report(95);
-                    foreach(string name in Files){
+                    foreach(string name in replace){
                         string to=Path.Combine(Root,name),fresh=Path.Combine(stage,name);
                         if(File.Exists(to)){
                             if((File.GetAttributes(to)&FileAttributes.ReparsePoint)!=0)throw new IOException("目标文件为链接。");
@@ -124,6 +151,9 @@ namespace Shixi.Setup {
                     Directory.Delete(stage,false);
                 }
                 report(100);
+#if INCREMENTAL
+                }
+#endif
             }
         }
 
@@ -152,10 +182,10 @@ namespace Shixi.Setup {
         }
 
         // Keep the UI responsive even on slower disks. The shell shortcut uses COM.
-        static Task RunInstall(Action<int> report){
+        static Task RunInstall(Action<int> report,Func<string,bool> approve,Action<string> phase,CancellationToken cancel){
             var finished=new TaskCompletionSource<bool>();
             var thread=new Thread(()=>{
-                try{Install(report);finished.SetResult(true);}
+                try{Install(report,approve,phase,cancel);finished.SetResult(true);}
                 catch(Exception ex){finished.SetException(ex);}
             });
             thread.IsBackground=true;
@@ -190,7 +220,11 @@ namespace Shixi.Setup {
                 var image=new PictureBox{Left=27,Top=24,Width=52,Height=52,Image=bitmap,SizeMode=PictureBoxSizeMode.Zoom};
                 var heading=new Label{Left=92,Top=20,Width=345,Height=34,Font=title,Text="时隙"};
                 var version=new Label{Left=94,Top=55,Width=350,Height=22,ForeColor=muted,Font=meta,Text=BuildVersion.ToString(3)+"    ·    Windows x64"};
+#if INCREMENTAL
+                string detail=update?"保留本机已有的完整组件，日程和设置不变。":"首次安装需下载离线语音等组件，下载前会请你确认。";
+#else
                 string detail=update?"内置离线语音。更新后，日程和设置都会保留。":"内置离线语音，日程保存在本机。仅为当前用户安装。";
+#endif
                 var status=new Label{Left=26,Top=98,Width=424,Height=24,Text=detail};
                 var path=new Label{Left=26,Top=126,Width=424,Height=23,Font=meta,ForeColor=muted,AutoEllipsis=true,UseMnemonic=false,Text=Root};
                 var track=new Panel{Left=28,Top=160,Width=420,Height=5,Visible=false,
@@ -205,24 +239,51 @@ namespace Shixi.Setup {
                 form.Controls.AddRange(new Control[]{image,heading,version,status,path,track,cancel,go});
                 form.AcceptButton=go;form.CancelButton=cancel;
                 form.FormClosing+=delegate(object sender,FormClosingEventArgs e){if(busy)e.Cancel=true;};
+                CancellationTokenSource stop=null;
+                cancel.Click+=delegate{
+                    if(stop==null||!cancel.Enabled)return;
+                    cancel.Enabled=false;
+                    stop.Cancel();
+                    status.Text="正在取消…";
+                };
                 go.Click+=async delegate{
                     if(busy)return;
-                    busy=true;go.Enabled=cancel.Enabled=false;
+                    var pending=new CancellationTokenSource();
+                    stop=pending;
+                    busy=true;go.Enabled=false;
+                    cancel.DialogResult=DialogResult.None;
                     filled.Width=0;track.Visible=true;
+                    string label="正在解压应用和离线语音模型";
                     go.Text=action+"中…";status.Text="正在准备安装文件…";
+                    IProgress<string> phase=new Progress<string>(text=>{
+                        if(stop!=pending||form.IsDisposed||pending.IsCancellationRequested)return;
+                        label=text;status.Text=label+"…";
+                    });
                     IProgress<int> progress=new Progress<int>(n=>{
-                        if(!busy||form.IsDisposed)return;
+                        if(stop!=pending||form.IsDisposed)return;
                         filled.Width=track.Width*n/100;
                         track.AccessibleDescription=n+"%";
-                        status.Text=(n<95?"正在解压应用和离线语音模型":"正在"+action+"时隙")+"    "+n+"%";
+                        if(n>=95)cancel.Enabled=false;
+                        if(!pending.IsCancellationRequested||n>=95)
+                            status.Text=(n<95?label:"正在"+action+"时隙")+"    "+n+"%";
                     });
+                    Func<string,bool> approve=text=>(bool)form.Invoke(new Func<bool>(()=>
+                        !pending.IsCancellationRequested&&MessageBox.Show(form,text,"时隙 · 下载所需组件",
+                        MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes));
                     try{
-                        await RunInstall(progress.Report);
+                        await RunInstall(progress.Report,approve,phase.Report,pending.Token);
                         busy=false;form.DialogResult=DialogResult.OK;
+                    }catch(OperationCanceledException){
+                        status.Text="已取消，原有文件保持不变。";
                     }catch(Exception ex){
-                        busy=false;track.Visible=false;status.Text=detail;
-                        go.Text="重试";go.Enabled=cancel.Enabled=true;
+                        status.Text=detail;
                         MessageBox.Show(form,ex.Message,"时隙 · "+action+"未完成",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                    }finally{
+                        busy=false;stop=null;pending.Dispose();
+                        if(!form.IsDisposed&&form.DialogResult!=DialogResult.OK){
+                            track.Visible=false;go.Enabled=cancel.Enabled=true;
+                            cancel.DialogResult=DialogResult.Cancel;go.Text="重试";
+                        }
                     }
                 };
                 form.ResumeLayout();
@@ -271,6 +332,7 @@ namespace Shixi.Setup {
 
 #if INSTALL_TEST
         static void Require(bool ok,string reason){if(!ok)throw new Exception(reason);}
+#if !INCREMENTAL
         static void CheckInstalled(){
             using(var package=Assembly.GetExecutingAssembly().GetManifestResourceStream("package.zip"))
             using(var zip=new ZipArchive(package,ZipArchiveMode.Read)){
@@ -332,6 +394,7 @@ namespace Shixi.Setup {
             Console.WriteLine("PASS isolated install, progress, rollback, upgrade, portable guard and removal with data preserved");
             return 0;
         }
+#endif
 #endif
 
         [STAThread] static int Main(string[] args){

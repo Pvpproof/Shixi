@@ -189,7 +189,8 @@ namespace Shixi {
                 if(IsDisposed||!Visible||!ready)return null;
                 var version=offer;
                 var client=updater;
-                string prompt=String.Format("下载并安装时隙 {0}（{1:F1} MiB）？\n验证成功后将退出应用并打开安装向导。",version.Version,version.Size/1048576.0);
+                string size=version.Size<1048576?String.Format("{0:F1} KiB",version.Size/1024.0):String.Format("{0:F1} MiB",version.Size/1048576.0);
+                string prompt=String.Format("下载并安装时隙 {0}（{1}）？\n验证成功后将退出应用并打开安装向导。",version.Version,size);
                 if(MessageBox.Show(this,prompt,"时隙更新",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return null;
                 if(IsDisposed||!Visible||!ready)return null;
                 using(var stop=new System.Threading.CancellationTokenSource()){
