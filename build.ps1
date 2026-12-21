@@ -99,6 +99,7 @@ if ($Test) {
     Invoke-ShixiCompiler /target:exe /main:PreferencesTests /out:build\PreferencesTests.exe @app tests\PreferencesTests.cs
     Invoke-ShixiTest 'build\PreferencesTests.exe'
     Invoke-ShixiCompiler /target:exe /r:System.Web.Extensions.dll /out:build\UpdateTests.exe native\Updates.cs tests\UpdateTests.cs
+    Copy-Item -LiteralPath (Join-Path $payload 'Shixi.exe.config') -Destination 'build\UpdateTests.exe.config' -Force
     Invoke-ShixiTest 'build\UpdateTests.exe'
     Write-Host "[test] Signed release transport with offline fixtures"
     & .\tests\SendUpdateTests.ps1

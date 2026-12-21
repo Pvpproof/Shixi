@@ -6,8 +6,8 @@
 
 需要 Windows 10/11 x64、.NET Framework 4.8 和 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。离线电脑若缺少运行时，请预先准备对应的独立安装程序。两个发行包都内置中文语音模型，首次使用无需下载模型、安装语音包或配置密钥。
 
-- **安装版**　运行 `ShixiSetup-0.2.1.exe`，安装到当前用户的 `%LOCALAPPDATA%\Programs\Shixi`，从「开始」菜单打开时隙。
-- **免安装版**　完整解压 `Shixi-0.2.1-windows-x64.zip`，运行 `Shixi.exe`。保留同目录的模型、词表、库和辅助程序。该版本与安装版使用同一用户数据目录。
+- **安装版**　运行 `ShixiSetup-0.2.2.exe`，安装到当前用户的 `%LOCALAPPDATA%\Programs\Shixi`，从「开始」菜单打开时隙。
+- **免安装版**　完整解压 `Shixi-0.2.2-windows-x64.zip`，运行 `Shixi.exe`。保留同目录的模型、词表、库和辅助程序。该版本与安装版使用同一用户数据目录。
 
 ## 用一句话记日程
 
@@ -71,7 +71,7 @@
 - **语音**　仅在主动开始录音后使用默认麦克风。音频经内存和本机管道交给 `Shixi.Speech.exe` 在 CPU 上识别。时隙不保存录音文件，不上传音频、识别结果或日程。没有后台唤醒词。
 - **日程**　数据保存在 `%LOCALAPPDATA%\Shixi\planner.sqlite3`，设置保存在同目录的 `preferences.json`。编辑时可记录实际时段。按本地日历日安排，跨午夜的事项请分两段。每日最多 1024 项或 256 KiB，日程总量上限 12 MiB。
 - **恢复**　在「设置 → 日程与备份」里，可用「修改记录」恢复所选日期，每天最多保留 20 个历史版本，另受总容量限制。导出 JSON 可备份全部日期。恢复 JSON 会替换全部日期，已有数据会先备份到 `%LOCALAPPDATA%\Shixi\backups`。数据库和备份无额外加密，请妥善保管。卸载保留日程和设置。
-- **更新**　应用没有账号、同步或使用统计。更新地址默认为空。在「设置 → 软件更新」填写 HTTPS 目录后，点击「检查更新」才请求签名清单，确认后下载含语音模型的完整安装包（0.2.1 约 206 MiB）。下载时可以查看进度或取消。下载目录为 `%LOCALAPPDATA%\Shixi\Updates`。WebView2 的维护由 Windows 和微软运行时管理。
+- **更新**　应用没有账号、同步或使用统计。更新地址默认为空。在「设置 → 软件更新」填写 HTTPS 目录后，点击「检查更新」才请求签名清单，确认后下载含语音模型的完整安装包（0.2.2 约 206 MiB）。下载时可以查看进度或取消。下载目录为 `%LOCALAPPDATA%\Shixi\Updates`。WebView2 的维护由 Windows 和微软运行时管理。
 
 ## 构建与测试
 

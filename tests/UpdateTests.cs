@@ -123,6 +123,16 @@ namespace Shixi
 
         private static void Run(RSACryptoServiceProvider key)
         {
+            // Exercise the actual application configuration. The legacy csc
+            // toolchain may otherwise negotiate only SSL 3.0 / TLS 1.0.
+            bool disabled;
+            Assert(AppContext.TryGetSwitch("Switch.System.Net.DontEnableSchUseStrongCrypto", out disabled) && !disabled,
+                   "strong cryptography in packaged config");
+            Assert(AppContext.TryGetSwitch("Switch.System.Net.DontEnableSystemDefaultTlsVersions", out disabled) && !disabled,
+                   "Windows TLS protocol negotiation enabled");
+            Assert(ServicePointManager.SecurityProtocol == SecurityProtocolType.SystemDefault,
+                   "system-selected TLS versions");
+            Assert(ServicePointManager.ServerCertificateValidationCallback == null, "platform certificate validation");
             string publicKey = key.ToXmlString(false);
             var request = UpdateClient.CreateRequest(new Uri(Base + "latest.json"));
             Assert(!request.AllowAutoRedirect && request.Method == "GET" && request.Proxy == null, "GET only, direct, no redirect");
