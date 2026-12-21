@@ -1,0 +1,33 @@
+#sx-options{box-sizing:border-box;padding:0;color:#182238;width:min(495px,calc(100vw - 26px));max-width:none;max-height:min(790px,calc(100dvh - 36px));margin:auto;border:1px solid #dfe5ef;border-radius:17px;background:white;box-shadow:0 25px 95px #10214338;font:14px/1.55 'Segoe UI','Noto Sans SC','Microsoft YaHei UI',sans-serif}
+#sx-options[open]{display:flex;flex-direction:column}
+#sx-options::backdrop{background:#14234246}
+#sx-options .sx-head,#sx-options .sx-setting,#sx-options .sx-controls{display:flex;align-items:center;gap:8px}
+#sx-options .sx-head{padding:18px 22px 14px;border-bottom:1px solid #e4e9f1;flex:none}
+#sx-options .sx-head h2{font-weight:650;font-size:20px;margin:0}
+#sx-ver{margin-left:7px;color:#69788f;font-size:13px}
+#sx-options button,#sx-failure button{background:#f1f4fc;border:1px solid #e3e9fb;padding:8px 12px;border-radius:7px;color:#1945cb;line-height:1.2;font:inherit;cursor:pointer}
+#sx-options button:hover,#sx-failure button:hover{background:#dfe8ff}
+#sx-options button:disabled{opacity:.58}
+#sx-options #sx-close{font-size:23px;margin-left:auto;line-height:24px;height:30px;width:30px;padding:0;border:0;background:transparent;color:#626e83}
+#sx-options #sx-close:hover{background:#f2f5fb}
+#sx-options .sx-scroll{overflow:auto;padding:0 23px 10px;scrollbar-width:thin}
+#sx-options h3{margin:23px 0 9px;font-size:15px;font-weight:650}
+#sx-options .sx-setting{padding:6px 0;justify-content:space-between}
+#sx-options label{display:block;color:#35425a;font-size:14px;cursor:pointer}
+#sx-options input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:#254de9;cursor:pointer}
+#sx-options input[type=url]{display:block;width:100%;padding:9px 10px;font-size:14px;border-radius:7px;margin:6px 0 10px;border:1px solid #cbd5e7;background:#fff;color:#1c2840}
+#sx-options :focus-visible,#sx-failure button:focus-visible{outline:2px solid #3867fb;outline-offset:1px}
+#sx-options p{font-size:13px;line-height:1.65;color:#576780;margin:0 0 12px}
+#sx-options .sx-controls{flex-wrap:wrap;gap:8px}
+#sx-options #sx-history{margin-top:12px;padding:2px 0;font-size:13px;border:none;background:none}
+#sx-options #sx-versions,#sx-release{margin:10px 0;background:#f7f9fd;border-radius:8px;padding:11px 12px;font-size:13px;color:#445571}
+#sx-versions details{border-bottom:1px solid #dfe5ee;padding:5px 0}
+#sx-versions summary{cursor:pointer;margin-bottom:4px}
+#sx-options #sx-versions p{margin:3px 0 3px 7px;overflow-wrap:anywhere}
+#sx-options #sx-check,#sx-options #sx-install{background:#244ce6;border-color:#244ce6;color:white}
+#sx-options #sx-feedback{min-height:22px;font-size:13px;color:#284fbd;padding:4px 23px 12px;flex:none}
+#sx-options #sx-feedback.negative{color:#b53122}
+#sx-release p{max-height:155px;overflow:auto;white-space:pre-line}
+#sx-failure:not([hidden]){display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:fixed;bottom:10px;left:10px;right:10px;background:#fff4eb;color:#8a230b;border:1px solid #f4c8ab;border-radius:10px;padding:16px;box-shadow:0 12px 32px #81311726;z-index:200000}
+#sx-failure span{flex:1 1 235px}
+@media(max-width:500px){#sx-options .sx-scroll{padding:0 16px 10px}#sx-options .sx-head{padding:12px 16px}#sx-options button{padding:7px 9px;font-size:13px}}

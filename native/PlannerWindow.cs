@@ -1,0 +1,252 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Diagnostics;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using System.IO;
+using System.Text;
+using System.Linq;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Shixi {
+    internal sealed class PlannerWindow : Form {
+        const string Origin="https://app.shixi.invalid/";
+        const string Index=Origin+"index.html";
+        readonly PlannerStore store;
+        readonly Preferences prefs=Preferences.Read();
+        readonly WebView2 view=new WebView2();
+        readonly NotifyIcon tray=new NotifyIcon();
+        readonly Dictionary<string,byte[]> assets=new Dictionary<string,byte[]>();
+        readonly string publicKey;
+        UpdateClient updater;
+        UpdateOffer offer;
+        bool closeAnyway,ready,awaitingClose,changingWindow,networkBusy;
+        readonly Timer closeTimeout=new Timer{Interval=4500};
+        internal PlannerWindow(PlannerStore db){
+            store=db;
+            foreach(string name in new[]{"index.html","style.css","app.js","bridge.js","options.css"})
+                assets[Origin+name]=Program.Resource(name);
+            publicKey=Encoding.UTF8.GetString(Program.Resource("public.xml")).TrimStart('\uFEFF').Trim();
+            Text="时隙"; BackColor=Color.White; StartPosition=FormStartPosition.Manual;
+            Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            AutoScaleMode=AutoScaleMode.None;
+            KeyPreview=true;
+            var menu=new ContextMenuStrip();
+            menu.Items.Add("打开时隙",null,delegate{RestoreWindow();});
+            menu.Items.Add("切换完整窗 / 迷你窗",null,delegate{RestoreWindow();ToggleMini();});
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("退出",null,delegate{TryExit();});
+            tray.ContextMenuStrip=menu;tray.Icon=Icon;tray.Text="时隙 · 日计划";
+            tray.DoubleClick+=delegate{RestoreWindow();};
+            view.Dock=DockStyle.Fill;view.DefaultBackgroundColor=Color.White;
+            Controls.Add(view);
+            closeTimeout.Tick+=delegate{
+                closeTimeout.Stop();awaitingClose=false;
+                if(MessageBox.Show(this,"界面长时间没有回应，最近的修改可能还没有保存。仍要退出吗？","时隙",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes){
+                    closeAnyway=true;Close();
+                }
+            };
+        }
+        protected override async void OnLoad(EventArgs e){
+            base.OnLoad(e);ApplyBounds();UpdateTray();
+            try{
+                var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.Home,"WebView2"));
+                if(IsDisposed)return;
+                await view.EnsureCoreWebView2Async(env);
+                if(IsDisposed)return;
+                var core=view.CoreWebView2;
+                core.Settings.AreHostObjectsAllowed=false;
+                core.Settings.AreDefaultContextMenusEnabled=false;
+                core.Settings.AreDevToolsEnabled=false;
+                core.Settings.IsStatusBarEnabled=false;
+                core.Settings.IsZoomControlEnabled=false;
+                core.Settings.IsBuiltInErrorPageEnabled=false;
+                core.Settings.IsGeneralAutofillEnabled=false;
+                core.Settings.IsPasswordAutosaveEnabled=false;
+                core.Settings.IsWebMessageEnabled=true;
+                core.Settings.AreBrowserAcceleratorKeysEnabled=false;
+                core.Settings.IsSwipeNavigationEnabled=false;
+                view.AllowExternalDrop=false;
+                core.NewWindowRequested+=delegate(object s,CoreWebView2NewWindowRequestedEventArgs a){a.Handled=true;};
+                core.PermissionRequested+=delegate(object s,CoreWebView2PermissionRequestedEventArgs a){a.State=CoreWebView2PermissionState.Deny;};
+                core.DownloadStarting+=delegate(object s,CoreWebView2DownloadStartingEventArgs a){a.Cancel=true;};
+                core.NavigationStarting+=delegate(object s,CoreWebView2NavigationStartingEventArgs a){if(a.Uri!=Index)a.Cancel=true;};
+                core.FrameNavigationStarting+=delegate(object s,CoreWebView2NavigationStartingEventArgs a){a.Cancel=true;};
+                core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
+                core.WebResourceRequested+=ServeLocal;
+                core.WebMessageReceived+=OnMessage;
+                core.ProcessFailed+=delegate(object s,CoreWebView2ProcessFailedEventArgs a){
+                    if(a.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited){
+                        ready=false;
+                        if(MessageBox.Show(this,"界面进程已停止。重新载入最近写入磁盘的日程吗？","时隙",MessageBoxButtons.YesNo)==DialogResult.Yes)core.Reload();
+                    }
+                };
+                core.Navigate(Index);
+#if SMOKE
+                DesktopSmoke.Observe(this,view);
+#endif
+            }catch(Exception err){
+#if SMOKE
+                DesktopSmoke.Fail(err.ToString());closeAnyway=true;Close();
+#else
+                MessageBox.Show(this,"请检查 WebView2 运行时并重新打开时隙。\n"+err.Message,"时隙",MessageBoxButtons.OK,MessageBoxIcon.Error);
+                closeAnyway=true;Close();
+#endif
+            }
+        }
+        void ServeLocal(object sender,CoreWebView2WebResourceRequestedEventArgs e){
+            string uri=e.Request.Uri;
+            byte[] bytes;
+            if(e.Request.Method!="GET"||!assets.TryGetValue(uri,out bytes)){
+                e.Response=view.CoreWebView2.Environment.CreateWebResourceResponse(null,403,"Forbidden","Cache-Control: no-store");
+                return;
+            }
+            string mime=uri.EndsWith(".html")?"text/html":uri.EndsWith(".css")?"text/css":"text/javascript";
+            const string policy="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            e.Response=view.CoreWebView2.Environment.CreateWebResourceResponse(new MemoryStream(bytes,false),200,"OK",
+                "Content-Type: "+mime+"; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nContent-Security-Policy: "+policy);
+        }
+        int Units(int x){return (int)Math.Round(x*DeviceDpi/96.0);}
+        void Remember(){
+            if(WindowState!=FormWindowState.Normal||changingWindow)return;
+            var r=new int[]{Left,Top,Width,Height};
+            if(prefs.Mini)prefs.SlimBounds=r;else prefs.WideBounds=r;
+        }
+        void ApplyBounds(){
+            changingWindow=true;
+            try{
+                WindowState=FormWindowState.Normal;MinimumSize=Size.Empty;MaximumSize=Size.Empty;
+                int[] saved=prefs.Mini?prefs.SlimBounds:prefs.WideBounds;
+                var screen=Screen.FromControl(this);
+                if(saved!=null&&saved.Length==4)screen=Screen.FromPoint(new Point(saved[0]+60,saved[1]+60));
+                Rectangle area=screen.WorkingArea;
+                int w=prefs.Mini?Units(402):Math.Min(Units(1350),(int)(area.Width*.91));
+                int h=prefs.Mini?Units(730):Math.Min(Units(865),(int)(area.Height*.9));
+                int x=prefs.Mini?area.Right-w-Units(20):area.Left+(area.Width-w)/2;
+                int y=area.Top+(area.Height-h)/2;
+                if(saved!=null&&saved.Length==4&&saved[2]>0&&saved[3]>0){x=saved[0];y=saved[1];w=saved[2];h=saved[3];}
+                MaximizeBox=!prefs.Mini;
+                MinimumSize=new Size(Math.Min(area.Width,Units(prefs.Mini?354:825)),Math.Min(area.Height,Units(482)));
+                if(prefs.Mini)MaximumSize=new Size(Units(569),area.Height);
+                w=Math.Min(area.Width,Math.Max(MinimumSize.Width,Math.Min(prefs.Mini?Units(569):area.Width,w)));
+                h=Math.Min(area.Height,Math.Max(MinimumSize.Height,h));
+                Bounds=new Rectangle(Math.Max(area.Left,Math.Min(x,area.Right-w)),Math.Max(area.Top,Math.Min(y,area.Bottom-h)),w,h);
+                TopMost=prefs.Pin&&prefs.Mini;
+            }finally{changingWindow=false;}
+        }
+        void ToggleMini(){
+            Remember();prefs.Mini=!prefs.Mini;ApplyBounds();Remember();PersistSettings();
+        }
+        void UpdateTray(){tray.Visible=prefs.Tray;}
+        internal void RestoreWindow(){
+            Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+            Activate();view.Focus();
+        }
+        void PersistSettings(){
+            try{prefs.Save();}catch(IOException){MessageBox.Show(this,"窗口设置未能保存，请检查磁盘空间。","时隙");}
+        }
+        void TryExit(){
+            if(closeAnyway||awaitingClose)return;
+            if(networkBusy){MessageBox.Show(this,"当前操作结束后即可退出。","时隙");return;}
+            if(!ready){closeAnyway=true;Close();return;}
+            awaitingClose=true;closeTimeout.Start();Post(new{op="beforeExit"});
+        }
+        protected override void OnFormClosing(FormClosingEventArgs e){
+            if(!closeAnyway&&e.CloseReason==CloseReason.UserClosing){
+                e.Cancel=true;
+                if(prefs.Tray){Hide();return;}
+                if(!ready){closeAnyway=true;e.Cancel=false;}
+                else {TryExit();return;}
+            }
+            Remember();PersistSettings();
+            base.OnFormClosing(e);
+        }
+        protected override void Dispose(bool disposing){
+            if(disposing){tray.Visible=false;tray.Dispose();closeTimeout.Dispose();}
+            base.Dispose(disposing);
+        }
+        void Post(object message){
+            if(!IsDisposed&&view.CoreWebView2!=null&&view.CoreWebView2.Source==Index)
+                view.CoreWebView2.PostWebMessageAsJson(Program.Json.Serialize(message));
+        }
+        object GetPrefs(){
+            return new {mini=prefs.Mini,pin=prefs.Pin,tray=prefs.Tray,feed=prefs.Feed??"",version=Program.Version,
+                path=Program.Home,canUpdate=publicKey.Length>0};
+        }
+        static string Field(Dictionary<string,object> req,string key){
+            object val;
+            return req.TryGetValue(key,out val)&&val is string?(string)val:"";
+        }
+        async void OnMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e){
+            if(e.Source!=Index||view.CoreWebView2.Source!=Index)return;
+            int id=0;
+            try{
+                var req=Program.Json.Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
+                id=(int)req["id"];
+                object result=null;
+                switch(Field(req,"op")){
+                    case "init":
+                        result=new{days=store.ReadAll(),prefs=GetPrefs()};ready=true;break;
+                    case "save":
+                        store.SaveDay(Field(req,"date"),Field(req,"items"));break;
+                    case "history":
+                        result=store.History(Field(req,"date"));break;
+                    case "mini":ToggleMini();result=GetPrefs();break;
+                    case "prefs":
+                        if(networkBusy)throw new InvalidOperationException("请等待当前更新操作完成。");
+                        string feed=Field(req,"feed").Trim();
+                        if(feed.Length>0)feed=UpdateClient.ValidateBaseUrl(feed).AbsoluteUri;
+                        prefs.Feed=feed;prefs.Tray=(bool)req["tray"];prefs.Pin=(bool)req["pin"];
+                        prefs.Save();UpdateTray();TopMost=prefs.Pin&&prefs.Mini;offer=null;result=GetPrefs();break;
+                    case "export":
+                        using(var dlg=new SaveFileDialog{Title="导出本机日程",Filter="时隙备份 (*.json)|*.json",FileName="时隙备份-"+DateTime.Now.ToString("yyyyMMdd-HHmm")+".json",AddExtension=true,OverwritePrompt=true}){
+                            if(dlg.ShowDialog(this)==DialogResult.OK){store.Export(dlg.FileName);result=true;}
+                        }
+                        break;
+                    case "import":
+                        using(var dlg=new OpenFileDialog{Title="选择本机日程备份",Filter="时隙备份 (*.json)|*.json",CheckFileExists=true}){
+                            if(dlg.ShowDialog(this)==DialogResult.OK&&MessageBox.Show(this,"用这份备份替换全部日程？恢复前会自动备份原数据。","恢复日程",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes){
+                                int count=store.Import(dlg.FileName);result=new{count=count,days=store.ReadAll()};
+                            }
+                        }
+                        break;
+                    case "folder":
+                        Process.Start(new ProcessStartInfo{FileName=Program.Home,UseShellExecute=true});break;
+                    case "check":
+                        if(networkBusy)throw new InvalidOperationException("更新操作正在进行中。");
+                        if(String.IsNullOrWhiteSpace(prefs.Feed)||publicKey.Length==0)throw new InvalidOperationException("尚未配置更新源。");
+                        networkBusy=true;offer=null;
+                        try{
+                            updater=new UpdateClient(prefs.Feed,publicKey,Program.Version);
+                            offer=await Task.Run(()=>updater.Check());
+                            if(offer!=null)result=new{version=offer.Version,notes=offer.Notes};
+                        }finally{networkBusy=false;}
+                        break;
+                    case "download":
+                        if(networkBusy||offer==null)throw new InvalidOperationException("请先检查更新。");
+                        if(MessageBox.Show(this,"下载并安装时隙 "+offer.Version+"？验证成功后将退出应用并打开安装向导。","时隙更新",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)break;
+                        networkBusy=true;
+                        try{
+                            string file=await Task.Run(()=>updater.Download(offer,Path.Combine(Program.Home,"Updates")));
+                            if(IsDisposed)return;
+                            Process.Start(new ProcessStartInfo{FileName=file,WorkingDirectory=Path.GetDirectoryName(file),UseShellExecute=false});
+                            closeAnyway=true;Close();return;
+                        }finally{networkBusy=false;}
+                    case "closing":
+                        if(!awaitingClose)return;
+                        closeTimeout.Stop();awaitingClose=false;
+                        if(!(bool)req["saved"]){RestoreWindow();return;}
+                        if((bool)req["editing"]&&MessageBox.Show(this,"有一条尚未保存的事项。放弃编辑并退出吗？","时隙",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                        closeAnyway=true;Close();
+                        return;
+                    default:throw new ArgumentException("不支持此请求。");
+                }
+                Post(new{id=id,ok=true,result=result});
+            }catch(Exception ex){
+                Post(new{id=id,ok=false,error=ex.Message});
+            }
+        }
+    }
+}
