@@ -80,30 +80,50 @@ namespace Shixi
 
         public void SaveDay(string date, string itemsJson)
         {
+            Save(delegate(string at) { ReplaceDay(date, itemsJson, at); });
+        }
+
+        public void SavePair(string firstDate, string firstItemsJson, string secondDate, string secondItemsJson)
+        {
+            Save(delegate(string at)
+            {
+                Require(firstDate != secondDate, "跨天移动需要两个不同的日期。");
+                ReplaceDay(firstDate, firstItemsJson, at);
+                ReplaceDay(secondDate, secondItemsJson, at);
+            });
+        }
+
+        private void Save(Action<string> change)
+        {
             Guard("日程未保存，请检查输入和本地存储空间。", delegate
             {
-                DateKey(date);
-                string content = ValidatedJson(itemsJson);
                 Transaction(delegate
                 {
-                    string old = Scalar("SELECT items FROM days WHERE day=?", date);
-                    if (content == (old ?? "[]")) return;
-                    if (old != null)
-                    {
-                        Exec("INSERT INTO changes (day,at,bytes,items) SELECT day,?,bytes,items FROM days WHERE day=?",
-                            Now(), date);
-                        Exec("DELETE FROM changes WHERE seq IN (SELECT seq FROM changes WHERE day=? " +
-                             "ORDER BY seq DESC LIMIT -1 OFFSET 20)", date);
-                        // Preserve the newest undo records while bounding disk use on long-lived installs.
-                        while (TotalBytes("changes") > ArchiveLimit)
-                            Exec("DELETE FROM changes WHERE seq IN (SELECT seq FROM changes ORDER BY seq LIMIT 32)");
-                    }
-                    if (content == "[]") Exec("DELETE FROM days WHERE day=?", date);
-                    else Upsert(date, content);
+                    change(Now());
+                    // A move may write its destination before clearing its source.
+                    // Check the committed total, not the temporarily duplicated items.
                     Require(TotalBytes("days") <= CalendarLimit, "本机日程已达到容量上限，请先导出备份再整理旧日程。");
+                    while (TotalBytes("changes") > ArchiveLimit)
+                        Exec("DELETE FROM changes WHERE seq IN (SELECT seq FROM changes ORDER BY seq LIMIT 32)");
                 });
                 return true;
             });
+        }
+
+        private void ReplaceDay(string date, string itemsJson, string at)
+        {
+            DateKey(date);
+            string content = ValidatedJson(itemsJson);
+            string old = Scalar("SELECT items FROM days WHERE day=?", date);
+            if (content == (old ?? "[]")) return;
+            if (old != null)
+            {
+                Exec("INSERT INTO changes (day,at,bytes,items) SELECT day,?,bytes,items FROM days WHERE day=?", at, date);
+                Exec("DELETE FROM changes WHERE seq IN (SELECT seq FROM changes WHERE day=? " +
+                     "ORDER BY seq DESC LIMIT -1 OFFSET 20)", date);
+            }
+            if (content == "[]") Exec("DELETE FROM days WHERE day=?", date);
+            else Upsert(date, content);
         }
 
         public string History(string date)

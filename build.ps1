@@ -52,8 +52,9 @@ Invoke-ShixiCompiler /target:exe /out:build\Icon.exe /reference:System.Drawing.d
 & .\build\Icon.exe 'build\Shixi.ico'
 if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed' }
 $shared = @('/win32manifest:native\windows.manifest','/win32icon:build\Shixi.ico','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','build\Version.g.cs')
+. .\tools\BundleSpeech.ps1
 $app = $shared + @('/resource:native\public.xml,public.xml')
-foreach ($ui in 'app.js','bridge.js','options.css','index.html','style.css') { $app += "/resource:ui\$ui,$ui" }
+foreach ($ui in 'app.js','interpret.js','planner.js','scenery.js','bridge.js','options.css','index.html','style.css') { $app += "/resource:ui\$ui,$ui" }
 foreach ($name in $dlls) { $app += "/r:build\app\$name" }
 $app += @(Get-ChildItem -LiteralPath .\native -Filter '*.cs' -File | ForEach-Object {$_.FullName})
 Invoke-ShixiCompiler /target:winexe /out:build\app\Shixi.exe @app
@@ -63,10 +64,23 @@ if ($Test) {
     Invoke-ShixiTest 'build\StoreTests.exe'
     Invoke-ShixiCompiler /target:exe /r:System.Web.Extensions.dll /out:build\UpdateTests.exe native\Updates.cs tests\UpdateTests.cs
     Invoke-ShixiTest 'build\UpdateTests.exe'
+    Invoke-ShixiCompiler /target:exe /out:build\CaptureTests.exe native\VoiceCapture.cs tests\CaptureTests.cs
+    Invoke-ShixiTest 'build\CaptureTests.exe'
+    Invoke-ShixiCompiler /target:exe /out:build\SpeechTests.exe native\VoiceCapture.cs native\LocalSpeech.cs tests\SpeechTests.cs
+    & .\build\SpeechTests.exe $payload
+    if ($LASTEXITCODE -ne 0) { throw 'Offline recognition failed.' }
+    if (Get-Command node -ErrorAction SilentlyContinue) {
+        foreach ($spec in @('interpret','planner')) {
+            & node "tests/$spec.test.cjs"
+            if ($LASTEXITCODE -ne 0) { throw "$spec tests failed" }
+        }
+    }
 }
 if (-not $AppOnly) {
     $appZip = Join-Path $PSScriptRoot "dist\Shixi-$version-windows-x64.zip"
-    $wanted = @('Shixi.exe','Shixi.exe.config','WebView2Loader.dll','LICENSE.txt')+$dlls
+    Copy-Item -LiteralPath docs\VoiceNotices.txt -Destination $payload -Force
+    Invoke-ShixiCompiler /target:winexe /define:REMOVE_ONLY /r:Microsoft.CSharp.dll /r:System.IO.Compression.dll /out:build\app\Shixi.Remove.exe @shared native\WindowChrome.cs installer\Setup.cs
+    $wanted = @('Shixi.exe','Shixi.exe.config','WebView2Loader.dll','LICENSE.txt')+$dlls+$voiceFiles+@('VoiceNotices.txt','Shixi.Remove.exe')
     $package = [IO.Compression.ZipFile]::Open($appZip+'.new',[IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach($name in $wanted) {
@@ -74,15 +88,21 @@ if (-not $AppOnly) {
         }
     } finally { $package.Dispose() }
     Move-Item -LiteralPath ($appZip+'.new') -Destination $appZip -Force
-    Invoke-ShixiCompiler /target:winexe '/r:System.IO.Compression.dll' '/r:Microsoft.CSharp.dll' "/resource:$appZip,package.zip" "/out:dist\ShixiSetup-$version.exe" @shared installer\Setup.cs
+    Invoke-ShixiCompiler /target:winexe '/r:System.IO.Compression.dll' '/r:Microsoft.CSharp.dll' "/resource:$appZip,package.zip" "/out:dist\ShixiSetup-$version.exe" @shared native\WindowChrome.cs installer\Setup.cs
     if ($Test) {
-        Invoke-ShixiCompiler /define:INSTALL_TEST /target:exe /r:System.IO.Compression.dll "/resource:$appZip,package.zip" /out:build\InstallTests.exe @shared installer\Setup.cs
+        Invoke-ShixiCompiler /define:INSTALL_TEST /target:exe /r:System.IO.Compression.dll "/resource:$appZip,package.zip" /out:build\InstallTests.exe @shared native\WindowChrome.cs installer\Setup.cs
         Invoke-ShixiTest 'build\InstallTests.exe'
     }
     Write-Host "Installer and ZIP created under dist."
 }
 if ($Smoke) {
-    Invoke-ShixiCompiler /define:SMOKE /target:exe /out:build\app\DesktopSmoke.exe @app tests\DesktopSmoke.cs
+    Invoke-ShixiCompiler /target:exe /out:build\ChromeTests.exe @shared native\WindowChrome.cs tests\ChromeTests.cs
+    Invoke-ShixiTest 'build\ChromeTests.exe'
+    $speech = (Get-ChildItem -Path "$env:windir\Microsoft.NET\assembly\GAC_MSIL\System.Speech" -Recurse -Filter System.Speech.dll | Select-Object -First 1).FullName
+    Invoke-ShixiCompiler /target:exe /define:SYNTH "/r:$speech" /out:build\SpeechSynthTests.exe native\VoiceCapture.cs native\LocalSpeech.cs tests\SpeechTests.cs
+    & .\build\SpeechSynthTests.exe $payload
+    if ($LASTEXITCODE -ne 0) { throw 'Speech test failed.' }
+    Invoke-ShixiCompiler /define:SMOKE /target:exe "/r:$speech" /out:build\app\DesktopSmoke.exe @app tests\DesktopSmoke.cs
     Copy-Item -LiteralPath 'native\Shixi.exe.config' -Destination 'build\app\DesktopSmoke.exe.config' -Force
     Invoke-ShixiTest 'build\app\DesktopSmoke.exe'
 }

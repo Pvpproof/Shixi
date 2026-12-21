@@ -3,27 +3,39 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
 <title>时隙</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="workspace">
- <main class="calendar">
-  <header class="toolbar row" id="toolbar"></header>
-  <div class="ruler-area"><div id="ruler" class="mono" role="slider" tabindex="0" aria-label="调整时间轴可见范围" aria-orientation="horizontal" title="点击或拖动，快速定位到指定时段"></div></div>
-  <div id="timeline" class="timeline" aria-label="今日日程"><div id="track"></div></div>
- </main>
- <aside class="drawer" id="drawer">
-  <div id="watch"></div>
-  <div class="drawer-head row" id="taskHead"></div>
-  <div class="task-box" id="tasks"></div>
-  <div class="row foot-hint" id="hint"></div>
- </aside>
+  <main class="calendar">
+    <header class="toolbar row" id="toolbar"></header>
+    <nav id="week" aria-label="本周日期"></nav>
+    <div id="timeline" class="timeline" aria-label="日程" tabindex="0"><div id="track"></div></div>
+    <div id="outline" tabindex="0" aria-label="全天概览" hidden></div>
+    <footer class="overview row">
+      <div id="history" class="row"></div>
+      <div id="ruler" class="mono" role="slider" tabindex="0" aria-label="定位到时段" aria-orientation="horizontal" title="点击或拖动，定位到一天中的任意时段"></div>
+      <div id="zoom" class="row"></div>
+    </footer>
+  </main>
+  <aside class="drawer" id="drawer" aria-label="待安排与快速记录">
+    <div id="watch"></div>
+    <div id="quick"></div>
+    <div class="drawer-head row" id="taskHead"></div>
+    <div class="task-box" id="tasks"></div>
+    <div class="row foot-hint" id="hint"></div>
+  </aside>
 </div>
 <main class="mini" id="mini"></main>
 <div id="snack" role="status" aria-live="polite"></div>
 <div id="float"></div>
+<div id="menu" role="menu" hidden></div>
 <dialog id="modal" aria-labelledby="formTitle"></dialog>
+<script src="planner.js"></script>
+<script src="interpret.js"></script>
+<script src="scenery.js"></script>
 <script src="bridge.js"></script>
 <script src="app.js"></script>
 </body>

@@ -1,33 +1,241 @@
-#sx-options{box-sizing:border-box;padding:0;color:#182238;width:min(495px,calc(100vw - 26px));max-width:none;max-height:min(790px,calc(100dvh - 36px));margin:auto;border:1px solid #dfe5ef;border-radius:17px;background:white;box-shadow:0 25px 95px #10214338;font:14px/1.55 'Segoe UI','Noto Sans SC','Microsoft YaHei UI',sans-serif}
+/* Keep the tabs and feedback in place when a long history or a small window
+   requires scrolling. The dialog shares the main app's typography and chrome. */
+#sx-options {
+  --inset:22px;
+  --head-top:18px;
+  --space:14px;
+  position:fixed;
+  inset:0;
+  width:496px;
+  height:546px;
+  overflow:hidden;
+  font:13.5px/1.5 var(--face);
+  font-variant-numeric:tabular-nums;
+}
 #sx-options[open]{display:flex;flex-direction:column}
-#sx-options::backdrop{background:#14234246}
-#sx-options .sx-head,#sx-options .sx-setting,#sx-options .sx-controls{display:flex;align-items:center;gap:8px}
-#sx-options .sx-head{padding:18px 22px 14px;border-bottom:1px solid #e4e9f1;flex:none}
-#sx-options .sx-head h2{font-weight:650;font-size:20px;margin:0}
-#sx-ver{margin-left:7px;color:#69788f;font-size:13px}
-#sx-options button,#sx-failure button{background:#f1f4fc;border:1px solid #e3e9fb;padding:8px 12px;border-radius:7px;color:#1945cb;line-height:1.2;font:inherit;cursor:pointer}
-#sx-options button:hover,#sx-failure button:hover{background:#dfe8ff}
-#sx-options button:disabled{opacity:.58}
-#sx-options #sx-close{font-size:23px;margin-left:auto;line-height:24px;height:30px;width:30px;padding:0;border:0;background:transparent;color:#626e83}
-#sx-options #sx-close:hover{background:#f2f5fb}
-#sx-options .sx-scroll{overflow:auto;padding:0 23px 10px;scrollbar-width:thin}
-#sx-options h3{margin:23px 0 9px;font-size:15px;font-weight:650}
-#sx-options .sx-setting{padding:6px 0;justify-content:space-between}
-#sx-options label{display:block;color:#35425a;font-size:14px;cursor:pointer}
-#sx-options input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:#254de9;cursor:pointer}
-#sx-options input[type=url]{display:block;width:100%;padding:9px 10px;font-size:14px;border-radius:7px;margin:6px 0 10px;border:1px solid #cbd5e7;background:#fff;color:#1c2840}
-#sx-options :focus-visible,#sx-failure button:focus-visible{outline:2px solid #3867fb;outline-offset:1px}
-#sx-options p{font-size:13px;line-height:1.65;color:#576780;margin:0 0 12px}
-#sx-options .sx-controls{flex-wrap:wrap;gap:8px}
-#sx-options #sx-history{margin-top:12px;padding:2px 0;font-size:13px;border:none;background:none}
-#sx-options #sx-versions,#sx-release{margin:10px 0;background:#f7f9fd;border-radius:8px;padding:11px 12px;font-size:13px;color:#445571}
-#sx-versions details{border-bottom:1px solid #dfe5ee;padding:5px 0}
-#sx-versions summary{cursor:pointer;margin-bottom:4px}
-#sx-options #sx-versions p{margin:3px 0 3px 7px;overflow-wrap:anywhere}
-#sx-options #sx-check,#sx-options #sx-install{background:#244ce6;border-color:#244ce6;color:white}
-#sx-options #sx-feedback{min-height:22px;font-size:13px;color:#284fbd;padding:4px 23px 12px;flex:none}
-#sx-options #sx-feedback.negative{color:#b53122}
-#sx-release p{max-height:155px;overflow:auto;white-space:pre-line}
-#sx-failure:not([hidden]){display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:fixed;bottom:10px;left:10px;right:10px;background:#fff4eb;color:#8a230b;border:1px solid #f4c8ab;border-radius:10px;padding:16px;box-shadow:0 12px 32px #81311726;z-index:200000}
-#sx-failure span{flex:1 1 235px}
-@media(max-width:500px){#sx-options .sx-scroll{padding:0 16px 10px}#sx-options .sx-head{padding:12px 16px}#sx-options button{padding:7px 9px;font-size:13px}}
+.sx-head{flex:none;display:flex;align-items:center;gap:10px;padding:var(--head-top) var(--inset) 14px}
+#sx-ver{color:var(--dim);font-size:12.5px}
+#sx-close{margin-left:auto}
+#sx-close:hover:not(:disabled){background:#e7e9ee;color:var(--ink)}
+.sx-tabs {
+  flex:none;
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  margin:0 var(--inset) 16px;
+  padding:3px;
+  border-radius:11px;
+  background:#eef0f4;
+}
+.sx-tabs button{height:29px;border-radius:8px;color:var(--soft);font-size:13px;font-weight:500}
+.sx-tabs button:hover:not(:disabled){color:var(--ink);background:#ffffff70}
+.sx-tabs button[aria-selected=true],.sx-tabs button[aria-selected=true]:hover {
+  background:white;
+  color:var(--ink);
+  box-shadow:0 1px 3px #18233920,0 0 0 1px #18233907;
+}
+.sx-scroll {
+  min-height:0;
+  flex:1;
+  padding:15px var(--inset) 18px;
+  overflow:auto;
+  overscroll-behavior:contain;
+  border-top:1px solid var(--rule);
+  background:var(--panel);
+}
+.sx-scroll h3{font-size:13px;color:var(--soft);margin:0 0 6px 2px}
+.sx-scroll h3:not(:first-child){margin-top:16px}
+.sx-group {
+  border-radius:13px;
+  background:#fff;
+  border:1px solid var(--rule);
+  box-shadow:0 1px 2px #22304d03;
+}
+.sx-setting {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:7px 0;
+  margin:0 var(--space);
+  min-height:40px;
+}
+.sx-setting+.sx-setting{border-top:1px solid var(--rule)}
+label.sx-setting{cursor:pointer}
+.sx-setting input[role=switch] {
+  flex:none;
+  appearance:none;
+  width:36px;
+  height:22px;
+  margin:0;
+  border-radius:20px;
+  padding:2px;
+  background:#cbd0d9;
+  box-shadow:inset 0 0 0 1px #142a4e06;
+  transition:background-color .18s;
+  cursor:pointer;
+}
+.sx-setting input[role=switch]::before {
+  display:block;
+  content:"";
+  width:18px;
+  height:18px;
+  border-radius:50%;
+  background:white;
+  box-shadow:0 1px 3px #00131c30,0 0 0 1px #00131c06;
+  transition:transform .23s var(--ease);
+}
+.sx-setting input[role=switch]:checked{background:var(--blue)}
+.sx-setting input[role=switch]:checked::before{transform:translateX(14px)}
+.sx-setting:hover input[role=switch]:not(:disabled){filter:brightness(.965)}
+.sx-setting input:disabled{cursor:default}
+.sx-speech{padding:10px var(--space)}
+#sx-options p{font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+.sx-speech p+p{margin-top:2px;color:var(--soft)}
+.sx-keys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:26px;padding:0 var(--space)}
+.sx-keys>div{display:flex;gap:5px;align-items:center;justify-content:space-between;min-height:34px;font-size:13px}
+.sx-keys>div:nth-child(n+3){border-top:1px solid var(--rule)}
+.sx-keys kbd {
+  border-radius:6px;
+  min-width:21px;
+  padding:1px 6px;
+  font-size:11.5px;
+  white-space:nowrap;
+  text-align:center;
+  color:var(--soft);
+  background:#f2f4f7;
+  box-shadow:0 1px 0 #202a401a;
+}
+#sx-options .sx-note,#sx-feed-note{margin:7px 2px 0;color:var(--soft);font-size:12.5px}
+.sx-scroll button:not(.action,#sx-history) {
+  border:1px solid #dee2ea;
+  box-shadow:0 1px 2px #1721340b;
+  border-radius:8px;
+  padding:0 11px;
+  min-height:31px;
+  font-size:13px;
+}
+.sx-scroll button:not(.action,#sx-history,:disabled):hover{background:var(--panel)}
+.sx-scroll .action{min-height:33px;font-size:13px;padding:0 14px;border-radius:9px}
+#sx-history {
+  width:100%;
+  min-height:44px;
+  justify-content:space-between;
+  border-radius:12px;
+  padding:6px var(--space);
+  color:var(--blue-ink);
+  text-align:left;
+  white-space:normal;
+}
+#sx-history:hover:not(:disabled){background:var(--blue-wash)}
+#sx-history::after {
+  content:"";
+  flex:none;
+  width:6px;
+  height:6px;
+  margin-right:3px;
+  border:solid currentColor;
+  border-width:0 1.5px 1.5px 0;
+  transform:rotate(45deg);
+  transition:transform .18s var(--ease);
+}
+#sx-history[aria-expanded=true]::after{transform:rotate(225deg)}
+#sx-versions {
+  margin:0 var(--space);
+  padding:9px 0;
+  border-top:1px solid var(--rule);
+  font-size:13px;
+  color:var(--soft);
+}
+#sx-versions details+details{border-top:1px solid var(--rule)}
+#sx-versions summary{padding:7px 0;cursor:pointer}
+#sx-versions summary:hover{color:var(--blue-ink)}
+#sx-versions summary:focus-visible{outline:2px solid #588aff;outline-offset:1px;border-radius:5px}
+#sx-versions details[open] summary{font-weight:550;color:var(--ink)}
+#sx-versions p{margin:4px 0 4px 12px;user-select:text}
+#sx-versions button{margin:6px 0 8px 12px;color:var(--blue-ink)}
+.sx-source,#sx-release{padding:var(--space)}
+#sx-feed {
+  width:100%;
+  border-radius:8px;
+  border:1px solid #dce0e9;
+  background:#fbfcfe;
+  display:block;
+  height:35px;
+  padding:0 10px;
+}
+#sx-feed::placeholder{color:var(--dim)}
+#sx-feed:focus{outline:none;border-color:#82a3ff;box-shadow:0 0 0 3px #366bf919}
+.sx-controls{display:flex;align-items:center;justify-content:flex-end;gap:9px;margin-top:14px}
+#sx-release{margin-top:15px}
+#sx-release p{margin:6px 0 11px;white-space:pre-line;user-select:text;color:var(--soft)}
+#sx-feedback{flex:none;max-height:22vh;overflow:auto;font-size:12.5px;color:var(--blue-ink);overflow-wrap:anywhere}
+#sx-feedback:not(:empty){border-top:1px solid var(--rule);padding:7px var(--inset)}
+#sx-feedback.negative{color:#b63124}
+/* Saving a toggle must not push the shortcut rows out of the viewport. */
+#sx-options:has(#sx-general:not([hidden])) #sx-feedback:not(.negative) {
+  position:absolute;
+  top:var(--head-top);
+  right:calc(var(--inset) + 39px);
+  border:none;
+  padding:0;
+  line-height:26px;
+  max-width:calc(100% - 188px);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  font-size:12px;
+}
+@media (max-width:490px) {
+  #sx-options{--inset:15px;--space:11px;--head-top:13px;font-size:13px}
+  .sx-head{padding-bottom:11px}
+  .sx-tabs{margin-bottom:12px}
+  .sx-tabs button{font-size:12.5px}
+  .sx-scroll{padding-block:12px 15px}
+  .sx-scroll h3:not(:first-child){margin-top:14px}
+  .sx-keys{column-gap:15px}
+  .sx-scroll button:not(.action,#sx-history){font-size:12px;padding:0 8px}
+}
+@media (max-width:395px) {
+  .sx-keys{column-gap:10px}
+  .sx-keys>div{font-size:12px;gap:3px}
+  .sx-keys kbd{font-size:11px;padding:0 4px}
+  #sx-options .sx-speech p{font-size:12.5px;text-wrap:balance}
+}
+@media (max-width:339px) {
+  .sx-keys{grid-template-columns:1fr}
+  .sx-keys>div:nth-child(2){border-top:1px solid var(--rule)}
+}
+@media (min-height:500px) and (max-height:569px) {
+  #sx-options{--head-top:13px}
+  .sx-head{padding-bottom:10px}
+  .sx-tabs{margin-bottom:11px}
+  .sx-scroll{padding-block:10px}
+  .sx-scroll h3:not(:first-child){margin-top:11px}
+  .sx-keys>div{min-height:30px}
+  .sx-setting{min-height:36px}
+  .sx-speech{padding-block:7px}
+}
+@media (max-height:499px) {
+  #sx-options{--head-top:10px}
+  .sx-head{padding-bottom:8px}
+  .sx-head h2{font-size:16px}
+  .sx-tabs{margin-bottom:7px}
+  .sx-scroll{padding-block:8px}
+  .sx-scroll h3{font-size:12.5px;line-height:16px;margin-bottom:4px}
+  .sx-scroll h3:not(:first-child){margin-top:8px}
+  .sx-setting{padding-block:5px;min-height:33px}
+  .sx-speech{padding-block:5px}
+  #sx-options .sx-speech p{line-height:1.5}
+  .sx-keys>div{min-height:27px}
+  .sx-scroll button:not(.action,#sx-history){min-height:28px}
+  #sx-history{min-height:36px}
+  #sx-options .sx-note{margin-top:5px;line-height:1.5}
+}
+@media (forced-colors:active) {
+  .sx-setting input[role=switch]{appearance:auto;width:22px}
+  .sx-setting input[role=switch]::before{content:none}
+  .sx-tabs button[aria-selected=true],#sx-feed:focus{outline:2px solid Highlight}
+}
+@media (prefers-reduced-motion:reduce) {
+  .sx-setting input[role=switch]::before,#sx-history::after{transition:none}
+}

@@ -11,9 +11,8 @@
   css.href = 'options.css';
   document.head.append(css);
   const $ = selector => panel.querySelector(selector);
-  const copy = value => JSON.parse(JSON.stringify(value));
   const pending = new Map();
-  const unsaved = new Map();
+  let writing=false;
   let nextId = 0, data = {}, prefs = {}, lastChange = Promise.resolve(), selectedDate = '', busy = false;
   function call(op,params={}) {
     return new Promise((resolve,reject)=>{
@@ -25,10 +24,14 @@
     });
   }
   host?.addEventListener('message',async ({data:m})=>{
+    if (m.op === 'voice') {
+      window.dispatchEvent(new CustomEvent('shixi:voice',{detail:m}));
+      return;
+    }
     if (m.op === 'beforeExit') {
       await lastChange;
-      host.postMessage({op:'closing',id:++nextId,saved:unsaved.size===0&&!busy,editing:!!document.querySelector('#modal[open] #editor')});
-      if (unsaved.size) warnSave();
+      const editing=!!document.querySelector('#modal[open] #editor,#modal[open] #capture[data-dirty],#modal[open] #capture:is([data-phase="listening"],[data-phase="decoding"],[data-phase="stopping"])');
+      host.postMessage({op:'closing',id:++nextId,saved:!writing&&!busy,editing});
       return;
     }
     const p=pending.get(m.id);
@@ -37,37 +40,21 @@
     if(m.ok)p.resolve(m.result);else p.reject(Error(m.error||'操作未能完成。'));
   });
 
-  const banner=document.createElement('aside');
-  banner.id='sx-failure';
-  banner.hidden=true;
-  banner.innerHTML='<span></span><button>重试保存</button><button>放弃未保存的修改</button>';
-  document.body.append(banner);
-  const [retry,discard]=banner.querySelectorAll('button');
-  function warnSave(err) {
-    banner.hidden=false;
-    if(err) banner.querySelector('span').textContent='尚未保存，退出前请先重试。'+err.message;
+  // Publish new in-memory day snapshots only AFTER SQLite has committed.
+  // Rejects leave the previous snapshot and any open editor intact.
+  function write(changes) {
+    if(writing)throw Error('正在保存上一项修改，请稍后再试。');
+    const keys=Object.keys(changes);
+    const [date,other]=keys;
+    const args={date,items:JSON.stringify(changes[date])};
+    if(other){args.other=other;args.more=JSON.stringify(changes[other]);}
+    writing=true;
+    const change=call(other?'pair':'save',args).then(()=>{
+      for(const key of keys)data[key]=changes[key];
+    }).finally(()=>{writing=false;});
+    lastChange=change.catch(()=>{});
+    return change;
   }
-  function persist(date,items) {
-    const json=JSON.stringify(items);
-    data[date]=copy(items);
-    const token = {};
-    unsaved.set(date,token);
-    // Post immediately, preserving WebView2 message order even on fast successive edits.
-    const write=call('save',{date,items:json}).then(()=>{
-      if(unsaved.get(date)===token) unsaved.delete(date);
-      if(!unsaved.size)banner.hidden=true;
-    }).catch(e=>{if(unsaved.get(date)===token)warnSave(e);});
-    lastChange=Promise.all([lastChange,write]).then(()=>{});
-    return lastChange;
-  }
-  retry.onclick=()=>{for(const key of Array.from(unsaved.keys()))persist(key,data[key]);};
-  discard.onclick=async()=>{
-    if(!confirm('放弃未能写入磁盘的修改，重新打开已保存的日程？'))return;
-    try{
-      await lastChange;
-      data=JSON.parse((await call('init')).days);unsaved.clear();banner.hidden=true;reload();
-    }catch(e){warnSave(e);}
-  };
   function reload(){window.dispatchEvent(new Event('shixi:reload'));}
   function showStatus(msg,error=false){
     const node=$('#sx-feedback');if(node){node.textContent=msg;node.classList.toggle('negative',error);}
@@ -77,8 +64,99 @@
     for(const b of panel.querySelectorAll('button:not([data-locked]),input'))b.disabled=flag;
     panel.setAttribute('aria-busy',String(flag));
   }
-  function setting(text,rest){
-    return '<div class="sx-setting"><span>'+text+'</span>'+rest+'</div>';
+  const shortcuts = [
+    ['快速记录','N'],['语音记事','V'],['新建并选时间','Ctrl + N'],['搜索日程','Ctrl + K'],
+    ['回到今天','T'],['全天总览','A'],['撤销','Ctrl + Z'],['重做','Ctrl + Y']
+  ];
+  function optionsView(){
+    const sections = [['general','通用'],['data','日程与备份'],['updates','软件更新']];
+    const tabButtons = sections.map(([key,label],i) =>
+      `<button type="button" role="tab" id="sx-tab-${key}" aria-controls="sx-${key}"
+        aria-selected="${i===0}" tabindex="${i===0?0:-1}" ${i===0?'autofocus':''}>${label}</button>`).join('');
+    const keys = shortcuts.map(([label,key]) =>
+      `<div><span>${label}</span><kbd>${key}</kbd></div>`).join('');
+    return `<header class="sx-head">
+      <h2>设置</h2><span id="sx-ver"></span>
+      <button id="sx-close" type="button" title="关闭" aria-label="关闭">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+    <nav role="tablist" aria-label="设置分类" class="sx-tabs">${tabButtons}</nav>
+    <div class="sx-scroll">
+      <section id="sx-general" role="tabpanel" aria-labelledby="sx-tab-general">
+        <h3>窗口</h3>
+        <div class="sx-group">
+          <label class="sx-setting"><span>迷你窗始终置顶</span><input type="checkbox" role="switch" id="sx-pin"></label>
+          <label class="sx-setting"><span>关闭窗口时保留在系统托盘</span><input type="checkbox" role="switch" id="sx-tray"></label>
+        </div>
+        <h3>语音记事</h3>
+        <div class="sx-group sx-speech">
+          <p>按 V 或点麦克风，停顿约 1.5 秒自动结束。</p>
+          <p>本机识别普通话，最长 20 秒，不保存录音。</p>
+        </div>
+        <h3>快捷键</h3>
+        <div class="sx-group sx-keys" tabindex="0" role="group" aria-label="快捷键">${keys}</div>
+      </section>
+      <section id="sx-data" role="tabpanel" aria-labelledby="sx-tab-data" hidden>
+        <h3>修改记录</h3>
+        <div class="sx-group">
+          <button type="button" id="sx-history" aria-controls="sx-versions" aria-expanded="false"></button>
+          <div id="sx-versions" hidden></div>
+        </div>
+        <p class="sx-note">每天最多保留 20 个历史版本。恢复某天的记录不会影响其他日期。</p>
+        <h3>日程备份</h3>
+        <div class="sx-group">
+          <div class="sx-setting"><span>另存全部日程与修改记录</span><button id="sx-export">导出备份</button></div>
+          <div class="sx-setting"><span>从文件恢复全部日期</span><button id="sx-import">恢复备份</button></div>
+          <div class="sx-setting"><span>本机数据与自动备份</span><button id="sx-folder">打开数据目录</button></div>
+        </div>
+        <p class="sx-note">备份是明文 JSON 文件，请妥善保管。恢复前会自动备份现有日程。</p>
+      </section>
+      <section id="sx-updates" role="tabpanel" aria-labelledby="sx-tab-updates" hidden>
+        <h3><label for="sx-feed">更新服务器目录</label></h3>
+        <div class="sx-group sx-source">
+          <input type="url" id="sx-feed" aria-describedby="sx-feed-note" placeholder="https://example.com/shixi/" autocomplete="off" spellcheck="false">
+          <p id="sx-feed-note">填写 HTTPS 目录。留空并保存可关闭更新。</p>
+          <div class="sx-controls"><button id="sx-set">保存地址</button><button class="action" id="sx-check">检查更新</button></div>
+        </div>
+        <p class="sx-note">仅在点「检查更新」时获取版本信息，不发送日程。确认后才会下载并安装。</p>
+        <section class="sx-group" id="sx-release" hidden>
+          <b></b><p></p><button class="action" id="sx-install">下载并安装</button>
+        </section>
+      </section>
+    </div>
+    <div id="sx-feedback" role="status" aria-atomic="true"></div>`;
+  }
+  function bindTabs(){
+    const list = $('.sx-tabs');
+    const tabs = [...list.querySelectorAll('[role=tab]')];
+    function activate(tab){
+      if (busy || tab.getAttribute('aria-selected')==='true') return;
+      for (const button of tabs){
+        const chosen = button===tab;
+        button.tabIndex = chosen ? 0 : -1;
+        button.setAttribute('aria-selected',String(chosen));
+        $('#'+button.getAttribute('aria-controls')).hidden = !chosen;
+      }
+      $('.sx-scroll').scrollTop = 0;
+      const dirty = tab.id==='sx-tab-updates' && $('#sx-feed').value.trim()!==prefs.feed;
+      showStatus(dirty?'地址修改后请点「保存地址」。':'');
+      tab.focus();
+    }
+    for (const button of tabs) button.onclick=()=>activate(button);
+    list.onkeydown=e=>{
+      const i = tabs.indexOf(e.target);
+      if (i<0 || e.altKey || e.ctrlKey || e.metaKey) return;
+      const n = tabs.length;
+      const index = {ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n,Home:0,End:n-1}[e.key];
+      if (!Number.isInteger(index)) return;
+      e.preventDefault();
+      activate(tabs[index]);
+    };
+  }
+  function displayHistory(show){
+    $('#sx-versions').hidden=!show;
+    $('#sx-history').setAttribute('aria-expanded',String(show));
   }
   async function commitPrefs(){
     const feed=$('#sx-feed').value.trim();
@@ -88,25 +166,10 @@
   }
   const today=()=>new Date().toLocaleDateString('sv-SE');
   function settings(dateKey){
-    if(panel.open||busy||document.querySelector('#modal[open]'))return;
+    if(panel.open||busy||writing||document.querySelector('#modal[open]'))return;
     selectedDate=dateKey||document.querySelector('[data-date-key]')?.dataset.dateKey||today();
-    panel.innerHTML=[
-      '<div class="sx-head"><h2>设置</h2><span id="sx-ver"></span><button id="sx-close" type="button" title="关闭" aria-label="关闭">×</button></div>',
-      '<div class="sx-scroll">',
-      '<h3>窗口</h3>',
-      setting('<label for="sx-pin">迷你窗始终置顶</label>','<input type="checkbox" id="sx-pin">'),
-      setting('<label for="sx-tray">关闭窗口时保留在系统托盘</label>','<input type="checkbox" id="sx-tray">'),
-      '<h3>本机日程</h3>',
-      '<p>日程和修改记录仅保存在本机。导出的备份为明文文件，请妥善保管。</p>',
-      '<div class="sx-controls"><button id="sx-export">导出备份</button><button id="sx-import">恢复备份</button><button id="sx-folder">打开数据目录</button></div>',
-      '<button id="sx-history"></button><div id="sx-versions" hidden></div>',
-      '<h3>软件更新</h3>',
-      '<p>留空时不检查更新。手动检查仅请求版本清单，确认后才下载安装包。日程内容不参与请求。</p>',
-      '<label for="sx-feed">更新服务器目录</label><input type="url" id="sx-feed" placeholder="https://example.com/shixi/" autocomplete="off" spellcheck="false">',
-      '<div class="sx-controls"><button id="sx-set">保存地址</button><button id="sx-check">检查更新</button></div>',
-      '<section id="sx-release" hidden><b></b><p></p><button id="sx-install">下载并安装</button></section>',
-      '</div><div id="sx-feedback" role="status"></div>'
-    ].join('');
+    panel.innerHTML=optionsView();
+    bindTabs();
     $('#sx-ver').textContent='时隙 '+prefs.version;
     $('#sx-pin').checked=prefs.pin;
     $('#sx-tray').checked=prefs.tray;
@@ -146,7 +209,7 @@
       await saved();
       const answer=await call('import');
       if(!answer)return;
-      data=JSON.parse(answer.days);reload();$('#sx-versions').hidden=true;
+      data=JSON.parse(answer.days);reload();displayHistory(false);
       showStatus('已恢复 '+answer.count+' 天的日程，原数据已备份。');
     });
     $('#sx-history').onclick=()=>run(showHistory);
@@ -154,7 +217,7 @@
   }
   async function saved(){
     await lastChange;
-    if(unsaved.size)throw Error('仍有未写入磁盘的修改。请关闭设置，重试保存。');
+    if(writing)throw Error('请等待当前修改保存。');
   }
   async function run(fn){
     if(busy)return;
@@ -164,10 +227,10 @@
   }
   async function showHistory(){
     const container=$('#sx-versions');
-    if(!container.hidden){container.hidden=true;return;}
+    if(!container.hidden){displayHistory(false);return;}
     await saved();
     const history=JSON.parse(await call('history',{date:selectedDate}));
-    container.replaceChildren();container.hidden=false;
+    container.replaceChildren();displayHistory(true);
     if(!history.length)container.textContent='这天还没有可恢复的版本。';
     for(const snapshot of history){
       const row=document.createElement('details'),head=document.createElement('summary');
@@ -182,8 +245,8 @@
       button.textContent='恢复这一天';
       button.onclick=()=>run(async()=>{
         if(!confirm('用这个版本替换 '+selectedDate+' 的安排？'))return;
-        await persist(selectedDate,snapshot.items);await saved();
-        reload();container.hidden=true;showStatus('已恢复这一天。');
+        await write({[selectedDate]:snapshot.items});
+        reload();displayHistory(false);showStatus('已恢复这一天。');
       });
       row.append(head,list,button);container.append(row);
     }
@@ -202,7 +265,10 @@
     error.style.padding='32px';document.body.replaceChildren(error);
   });
   window.shixi={
-    ready,read:key=>copy(data[key]||[]),save:persist,settings,
+    ready,read:key=>data[key]||[],keys:()=>Object.keys(data),write,settings,
+    get view(){return {zoom:prefs.zoom||100,overview:!!prefs.overview};},
+    setView:(zoom,overview)=>call('view',{zoom,overview}),
+    voice:(action,session)=>call('voice-'+action,{session}),
     get open(){return panel.open;},
     async toggleMini(){try{prefs=await call('mini');}catch(e){alert(e.message);}}
   };

@@ -3,12 +3,45 @@ using System;
 using System.Windows.Forms;
 using System.IO;
 using System.Threading.Tasks;
+using System.Linq;
+using System.Speech.Synthesis;
+using System.Speech.AudioFormat;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
 namespace Shixi {
+    // Only compiled with SMOKE. Every simulated microphone request is routed
+    // here. PCM is synthesized into memory; no input/output device is opened.
+    internal sealed class TestInput : IVoiceInput {
+        int index;
+        short[] data;
+        public void Open(){
+            using(var synth=new SpeechSynthesizer())
+            using(var audio=new MemoryStream()){
+                synth.SetOutputToNull();
+                var cn=synth.GetInstalledVoices().First(x=>x.Enabled && x.VoiceInfo.Culture.Name=="zh-CN");
+                synth.SelectVoice(cn.VoiceInfo.Name);
+                synth.SetOutputToAudioStream(audio,new SpeechAudioFormatInfo(16000,AudioBitsPerSample.Sixteen,AudioChannel.Mono));
+                synth.Speak("明天下午三点半和老师通话四十五分钟");
+                synth.SetOutputToNull();
+                byte[] pcm=audio.ToArray();
+                data=new short[pcm.Length/2+32000];
+                Buffer.BlockCopy(pcm,0,data,0,pcm.Length);
+            }
+        }
+        public int Read(short[] frame) {
+            int n=Math.Min(frame.Length,data.Length-index);
+            Array.Copy(data,index,frame,0,n);
+            index+=n;return n;
+        }
+        public void Begin(){}
+        public void Finish(){}
+        public void Dispose(){if(data!=null)Array.Clear(data,0,data.Length);}
+    }
     internal static class DesktopSmoke {
         static int status=1;
         static readonly string date=DateTime.Now.ToString("yyyy-MM-dd");
+        static readonly string tomorrow=DateTime.Now.AddDays(1).ToString("yyyy-MM-dd");
+        static bool dictated;
         internal static void Fail(string message){Console.Error.WriteLine(message);status=1;}
         internal static int Run(){
             Program.Home=Path.Combine(Path.GetFullPath("build"),"smoke-"+Guid.NewGuid().ToString("N"));
@@ -23,9 +56,12 @@ namespace Shixi {
                 watchdog.Dispose();
             }
             if(status!=0)return status;
+            var prefs=Preferences.Read();
+            if(!prefs.Overview||prefs.TimelineZoom!=110)throw new InvalidDataException("View preferences were not persisted");
             using (var verify=new PlannerStore(Program.Home)){
                 if(!verify.ReadAll().Contains("周报草稿")||!verify.ReadAll().Contains("本机专用"))throw new InvalidDataException("Reopen failed");
                 if(!verify.History(date).Contains("周报草稿"))throw new InvalidDataException("Missing history");
+                if(dictated&&!verify.ReadAll().Contains("和老师通话"))throw new InvalidDataException("Missing dictated entry");
             }
             Console.WriteLine("PASS WebView2, CSP, native bridge, window switch, SQLite reopen, history, offline settings");
             return 0;
@@ -49,16 +85,28 @@ namespace Shixi {
                 await Add(v,"周报草稿","14:00");await Add(v,"本机专用","");
                 await v.ExecuteScriptAsync("window.shixi.settings('"+date+"')");
                 await Until(v,"document.getElementById('sx-options').open && document.getElementById('sx-feed').value===''");
-                await v.ExecuteScriptAsync("document.getElementById('sx-history').click()");
+                await v.ExecuteScriptAsync("document.getElementById('sx-tab-data').click();document.getElementById('sx-history').click()");
                 await Until(v,"document.querySelector('#sx-versions details')");
                 await v.ExecuteScriptAsync("document.getElementById('sx-close').click();window.shixi.toggleMini()");
                 await Until(v,"window.innerWidth<=640 && document.querySelector('#mini .date-number')");
+                using(var synth=new SpeechSynthesizer())dictated=synth.GetInstalledVoices().Any(x=>x.Enabled&&x.VoiceInfo.Culture.Name=="zh-CN");
+                if(dictated){
+                    await v.ExecuteScriptAsync("document.querySelector('#mini [data-action=voice]').click()");
+                    await Until(v,"document.querySelector('#draft')?.innerText.includes('和老师通话')");
+                    await Until(v,"window.shixi.read('"+tomorrow+"').length===0");
+                    await v.ExecuteScriptAsync("document.querySelector('#capture .save').click()");
+                    await Until(v,"window.shixi.read('"+tomorrow+"').some(t=>t.start===930&&t.mins===45&&t.title==='和老师通话')");
+                    await v.ExecuteScriptAsync("document.querySelector('#mini [data-action=today]').click()");
+                    Console.WriteLine("PASS built-in model to editable preview in mini window to tomorrow SQLite, synthetic input only");
+                }
                 await v.ExecuteScriptAsync("window.shixi.toggleMini()");
                 await Until(v,"window.innerWidth>640 && document.querySelector('#toolbar .date-number')");
                 await Until(v,"getComputedStyle(document.getElementById('sx-options')).position=='fixed'||getComputedStyle(document.getElementById('sx-options')).borderRadius=='17px'");
                 await Until(v,"getComputedStyle(document.querySelector('.workspace')).display!='none'");
                 await Task.Delay(400);
                 using(var fs=File.Create(Path.GetFullPath(@"build\smoke.png")))await v.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,fs);
+                await v.ExecuteScriptAsync("document.querySelector('[data-action=\"zoom+\"]').click();document.querySelector('[data-action=outline]').click()");
+                await Until(v,"document.body.classList.contains('in-outline')");
                 status=0;window.Close();
             }catch(Exception e){Fail(e.ToString());Application.Exit();}
         }

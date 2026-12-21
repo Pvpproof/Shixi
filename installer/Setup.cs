@@ -1,11 +1,13 @@
 using System;
 using System.Linq;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.IO;
+#if !REMOVE_ONLY
 using System.IO.Compression;
+#endif
 using System.Threading;
+using System.Threading.Tasks;
 using System.Drawing;
 using System.Windows.Forms;
 using System.Collections.Generic;
@@ -14,17 +16,118 @@ using Microsoft.Win32;
 namespace Shixi.Setup {
     static class Installer {
         const string RegistryKeyName=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\Shixi";
-        static readonly string[] Files={"Shixi.exe","Shixi.exe.config","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll","WebView2Loader.dll","LICENSE.txt"};
-        static readonly string VersionName=Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+        const string RemoveName="Uninstall.exe", RemoveEntry="Shixi.Remove.exe";
+        // Allowlist shared by setup and the small, separately compiled uninstaller.
+        static readonly string[] Files={
+            "Shixi.exe","Shixi.exe.config","Microsoft.Web.WebView2.Core.dll",
+            "Microsoft.Web.WebView2.WinForms.dll","WebView2Loader.dll","LICENSE.txt",
+            "Shixi.Speech.exe","sherpa-onnx.dll","sherpa-onnx-c-api.dll","onnxruntime.dll",
+            "model.int8.onnx","tokens.txt","VoiceNotices.txt",RemoveName
+        };
+        static readonly Version BuildVersion=Assembly.GetExecutingAssembly().GetName().Version;
 #if INSTALL_TEST
-        static readonly string Root=Path.Combine(Path.GetFullPath("build"),"install-test-"+Guid.NewGuid().ToString("N"),"Shixi");
+        static readonly string Fixture=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"it-"+Guid.NewGuid().ToString("N").Substring(0,12));
+        static readonly string Root=Path.Combine(Fixture,"Shixi");
+        static readonly string Instance=@"Local\Shixi.Test."+Guid.NewGuid().ToString("N");
 #else
         static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Shixi");
+        const string Instance=@"Local\Shixi.Planner.1.0";
+        static readonly string Shortcut=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"时隙.lnk");
 #endif
         static readonly string MainFile=Path.Combine(Root,"Shixi.exe");
-        static readonly string Uninstaller=Path.Combine(Root,"Uninstall.exe");
-        static readonly string Shortcut=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"时隙.lnk");
-        static bool Installed(){return File.Exists(MainFile);}
+        static readonly string Uninstaller=Path.Combine(Root,RemoveName);
+
+        static void CheckFolder(){
+            if(Directory.Exists(Root)&&(File.GetAttributes(Root)&FileAttributes.ReparsePoint)!=0)
+                throw new IOException("安装目录为链接，无法继续。");
+            if(!File.Exists(Uninstaller)&&Directory.Exists(Root)&&Directory.EnumerateFileSystemEntries(Root).Any())
+                throw new IOException("安装目录已有其他文件，请先检查 "+Root);
+        }
+
+        // Hold the same single-instance name as Shixi through extraction, replacement
+        // and rollback. The app must not reopen halfway through a model update.
+        static Mutex Reserve(){
+            bool first;
+            var gate=new Mutex(false,Instance,out first);
+            if(first)return gate;
+            gate.Dispose();
+            throw new InvalidOperationException("请先退出时隙，再重试。如果时隙在系统托盘中，请右击图标选择退出。");
+        }
+
+#if !INSTALL_TEST
+        static DialogResult Ask(string text,MessageBoxButtons buttons=MessageBoxButtons.OK){
+            return MessageBox.Show(text,"时隙  "+BuildVersion.ToString(3),buttons,MessageBoxIcon.Information,
+                buttons==MessageBoxButtons.YesNo?MessageBoxDefaultButton.Button2:MessageBoxDefaultButton.Button1);
+        }
+#endif
+
+#if !REMOVE_ONLY
+        static void Extract(string stage,Action<int> report){
+            using(var package=Assembly.GetExecutingAssembly().GetManifestResourceStream("package.zip"))
+            using(var zip=new ZipArchive(package,ZipArchiveMode.Read)){
+                var entries=Files.Select(name=>zip.GetEntry(name==RemoveName?RemoveEntry:name)).ToArray();
+                if(entries.Any(item=>item==null||item.Length<=0))throw new InvalidDataException("安装文件不完整，请重新下载安装包。");
+                long total=entries.Sum(item=>item.Length),done=0;
+                int shown=0;
+                byte[] buffer=new byte[128*1024];
+                for(int i=0;i<Files.Length;i++){
+                    var item=entries[i];
+                    using(var src=item.Open())
+                    using(var dst=File.Create(Path.Combine(stage,Files[i]))){
+                        int n;
+                        while((n=src.Read(buffer,0,buffer.Length))>0){
+                            dst.Write(buffer,0,n);done+=n;
+                            int percent=(int)(done*94/total);
+                            if(percent>shown){shown=percent;report(percent);}
+                        }
+                        if(dst.Length!=item.Length)throw new InvalidDataException("安装文件损坏，请重新下载安装包。");
+                    }
+                }
+            }
+        }
+
+        static void Install(Action<int> report){
+            using(Reserve()){
+                CheckFolder();
+                if(File.Exists(MainFile)&&AssemblyName.GetAssemblyName(MainFile).Version>BuildVersion)
+                    throw new InvalidOperationException("已安装较新的时隙，无法覆盖为旧版本。");
+                string stage=Path.Combine(Root,".stage-"+Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(stage);
+                var replaced=new Stack<string>();
+                bool committed=false;
+                try{
+                    report(0);
+                    Extract(stage,report);
+                    report(95);
+                    foreach(string name in Files){
+                        string to=Path.Combine(Root,name),fresh=Path.Combine(stage,name);
+                        if(File.Exists(to)){
+                            if((File.GetAttributes(to)&FileAttributes.ReparsePoint)!=0)throw new IOException("目标文件为链接。");
+                            File.Replace(fresh,to,Path.Combine(stage,name+".old"));
+                        }else File.Move(fresh,to);
+                        replaced.Push(name);
+                    }
+                    report(99);
+#if !INSTALL_TEST
+                    Register();
+#endif
+                    committed=true;
+                }finally{
+                    if(!committed)while(replaced.Count>0){
+                        string name=replaced.Pop(),old=Path.Combine(stage,name+".old"),to=Path.Combine(Root,name);
+                        if(File.Exists(old))File.Replace(old,to,null);
+                        else File.Delete(to);
+                    }
+                    foreach(string name in Files){
+                        File.Delete(Path.Combine(stage,name));File.Delete(Path.Combine(stage,name+".old"));
+                    }
+                    Directory.Delete(stage,false);
+                }
+                report(100);
+            }
+        }
+
+#if !INSTALL_TEST
         static bool HasRuntime(){
             const string path=@"\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
             foreach(var key in new[]{@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node",@"HKEY_CURRENT_USER\Software"}){
@@ -33,21 +136,7 @@ namespace Shixi.Setup {
             }
             return false;
         }
-        static void CheckFolder(){
-            if(Directory.Exists(Root)&&(File.GetAttributes(Root)&FileAttributes.ReparsePoint)!=0)
-                throw new IOException("安装目录为链接，无法继续。");
-            if(!File.Exists(Uninstaller)&&Directory.Exists(Root)&&Directory.EnumerateFileSystemEntries(Root).Any())
-                throw new IOException("安装目录已有其他文件，请先检查 "+Root);
-        }
-        static void VerifyClosed(){
-            Mutex other;
-            if(Mutex.TryOpenExisting(@"Local\Shixi.Planner.1.0",out other)){
-                other.Dispose();
-                throw new InvalidOperationException("时隙正在运行，请关闭程序后重试。如已收到系统托盘，请右击图标选择退出。");
-            }
-        }
         static void Register(){
-#if !INSTALL_TEST
             Directory.CreateDirectory(Path.GetDirectoryName(Shortcut));
             dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
             dynamic link=shell.CreateShortcut(Shortcut);
@@ -55,130 +144,228 @@ namespace Shixi.Setup {
                 throw new IOException("开始菜单已有同名快捷方式。");
             link.TargetPath=MainFile;link.WorkingDirectory=Root;link.IconLocation=MainFile+",0";link.Save();
             using(var k=Registry.CurrentUser.CreateSubKey(RegistryKeyName)){
-                k.SetValue("DisplayName","时隙");k.SetValue("DisplayVersion",VersionName);
+                k.SetValue("DisplayName","时隙");k.SetValue("DisplayVersion",BuildVersion.ToString(3));
                 k.SetValue("DisplayIcon",MainFile+",0");k.SetValue("InstallLocation",Root);
                 k.SetValue("NoModify",1,RegistryValueKind.DWord);k.SetValue("NoRepair",1,RegistryValueKind.DWord);
                 k.SetValue("UninstallString","\""+Uninstaller+"\" /uninstall");
             }
-#endif
         }
-        static void Install(bool simulateFailure=false){
-            VerifyClosed();CheckFolder();
-            if(Installed()&&AssemblyName.GetAssemblyName(MainFile).Version>Assembly.GetExecutingAssembly().GetName().Version)
-                throw new InvalidOperationException("已安装的版本较新，不能覆盖为旧版本。");
-            Directory.CreateDirectory(Root);
-            string stage=Path.Combine(Root,".stage-"+Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(stage);
-            var all=Files.Concat(new[]{"Uninstall.exe"}).ToArray();
-            var replaced=new Stack<string>();
-            bool committed=false;
-            try{
-                using(Stream s=Assembly.GetExecutingAssembly().GetManifestResourceStream("package.zip"))
-                using(var zip=new ZipArchive(s,ZipArchiveMode.Read)){
-                    foreach(string name in Files){
-                        var item=zip.GetEntry(name);
-                        if(item==null||item.Length==0)throw new InvalidDataException("安装包不完整。");
-                        using(var src=item.Open())
-                        using(var dst=File.Create(Path.Combine(stage,name)))src.CopyTo(dst);
+
+        // Keep the UI responsive even on slower disks. The shell shortcut uses COM.
+        static Task RunInstall(Action<int> report){
+            var finished=new TaskCompletionSource<bool>();
+            var thread=new Thread(()=>{
+                try{Install(report);finished.SetResult(true);}
+                catch(Exception ex){finished.SetException(ex);}
+            });
+            thread.IsBackground=true;
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            return finished.Task;
+        }
+
+        static bool ShowInstall(){
+            bool update=File.Exists(MainFile);
+            string action=update?"更新":"安装";
+            bool busy=false;
+            bool contrast=SystemInformation.HighContrast;
+            var accent=contrast?SystemColors.Highlight:Color.FromArgb(51,100,232);
+            var ink=contrast?SystemColors.WindowText:Color.FromArgb(32,37,49);
+            var muted=contrast?ink:Color.FromArgb(98,106,123);
+            using(var icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath))
+            using(var mark=new Icon(icon,64,64))
+            using(var bitmap=mark.ToBitmap())
+            using(var font=new Font("Microsoft YaHei UI",10F))
+            using(var title=new Font(font.FontFamily,17F,FontStyle.Bold))
+            using(var meta=new Font(font.FontFamily,9F))
+            using(var form=new Form()){
+                form.SuspendLayout();
+                form.AutoScaleDimensions=new SizeF(96,96);form.AutoScaleMode=AutoScaleMode.Dpi;
+                form.ClientSize=new Size(476,252);form.Font=font;
+                form.FormBorderStyle=FormBorderStyle.FixedDialog;form.MaximizeBox=false;form.MinimizeBox=false;
+                form.StartPosition=FormStartPosition.CenterScreen;form.Text=action+"时隙";
+                form.Icon=icon;form.ShowIcon=false;form.ForeColor=ink;
+                form.BackColor=contrast?SystemColors.Window:Color.White;
+                Shixi.WindowChrome.Attach(form);
+                var image=new PictureBox{Left=27,Top=24,Width=52,Height=52,Image=bitmap,SizeMode=PictureBoxSizeMode.Zoom};
+                var heading=new Label{Left=92,Top=20,Width=345,Height=34,Font=title,Text="时隙"};
+                var version=new Label{Left=94,Top=55,Width=350,Height=22,ForeColor=muted,Font=meta,Text=BuildVersion.ToString(3)+"    ·    Windows x64"};
+                string detail=update?"内置离线语音。更新后，日程和设置都会保留。":"内置离线语音，日程保存在本机。仅为当前用户安装。";
+                var status=new Label{Left=26,Top=98,Width=424,Height=24,Text=detail};
+                var path=new Label{Left=26,Top=126,Width=424,Height=23,Font=meta,ForeColor=muted,AutoEllipsis=true,UseMnemonic=false,Text=Root};
+                var track=new Panel{Left=28,Top=160,Width=420,Height=5,Visible=false,
+                    AccessibleRole=AccessibleRole.ProgressBar,AccessibleName=action+"进度",BackColor=contrast?SystemColors.Control:Color.FromArgb(232,236,245)};
+                var filled=new Panel{Left=0,Top=0,Width=0,Height=5,BackColor=accent};
+                track.Controls.Add(filled);
+                var go=new Button{Left=321,Top=189,Width=127,Height=38,Text=action+"并打开",BackColor=accent,
+                    ForeColor=contrast?SystemColors.HighlightText:Color.White,FlatStyle=FlatStyle.Flat,TabIndex=0};
+                var cancel=new Button{Left=225,Top=189,Width=84,Height=38,Text="取消",FlatStyle=FlatStyle.Flat,TabIndex=1,DialogResult=DialogResult.Cancel};
+                go.FlatAppearance.BorderSize=0;
+                cancel.FlatAppearance.BorderColor=contrast?ink:Color.FromArgb(223,227,235);
+                form.Controls.AddRange(new Control[]{image,heading,version,status,path,track,cancel,go});
+                form.AcceptButton=go;form.CancelButton=cancel;
+                form.FormClosing+=delegate(object sender,FormClosingEventArgs e){if(busy)e.Cancel=true;};
+                go.Click+=async delegate{
+                    if(busy)return;
+                    busy=true;go.Enabled=cancel.Enabled=false;
+                    filled.Width=0;track.Visible=true;
+                    go.Text=action+"中…";status.Text="正在准备安装文件…";
+                    IProgress<int> progress=new Progress<int>(n=>{
+                        if(!busy||form.IsDisposed)return;
+                        filled.Width=track.Width*n/100;
+                        track.AccessibleDescription=n+"%";
+                        status.Text=(n<95?"正在解压应用和离线语音模型":"正在"+action+"时隙")+"    "+n+"%";
+                    });
+                    try{
+                        await RunInstall(progress.Report);
+                        busy=false;form.DialogResult=DialogResult.OK;
+                    }catch(Exception ex){
+                        busy=false;track.Visible=false;status.Text=detail;
+                        go.Text="重试";go.Enabled=cancel.Enabled=true;
+                        MessageBox.Show(form,ex.Message,"时隙 · "+action+"未完成",MessageBoxButtons.OK,MessageBoxIcon.Warning);
                     }
-                }
-                File.Copy(Application.ExecutablePath,Path.Combine(stage,"Uninstall.exe"));
-                foreach(string name in all){
-                    var to=Path.Combine(Root,name);
-                    if(File.Exists(to)){
-                        if((File.GetAttributes(to)&FileAttributes.ReparsePoint)!=0)throw new IOException("目标文件为链接。");
-                        File.Replace(Path.Combine(stage,name),to,Path.Combine(stage,name+".old"));
-                    }else File.Move(Path.Combine(stage,name),to);
-                    replaced.Push(name);
-                    if(simulateFailure&&replaced.Count==3)throw new IOException("simulated");
-                }
-                Register();committed=true;
-            } finally {
-                if(!committed)while(replaced.Count>0){
-                    string name=replaced.Pop(),old=Path.Combine(stage,name+".old"),to=Path.Combine(Root,name);
-                    if(File.Exists(old))File.Replace(old,to,null);
-                    else File.Delete(to);
-                }
-                foreach(string name in all){
-                    File.Delete(Path.Combine(stage,name));File.Delete(Path.Combine(stage,name+".old"));
-                }
-                Directory.Delete(stage,false);
+                };
+                form.ResumeLayout();
+                return form.ShowDialog()==DialogResult.OK;
             }
         }
-        static void Uninstall(){
-            VerifyClosed();CheckFolder();
-            if(!File.Exists(Uninstaller))return;
-            foreach(string name in Files)File.Delete(Path.Combine(Root,name));
-            File.Delete(Uninstaller);
-#if !INSTALL_TEST
-            if(File.Exists(Shortcut)){
-                dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                dynamic link=shell.CreateShortcut(Shortcut);
-                if(String.Equals((string)link.TargetPath,MainFile,StringComparison.OrdinalIgnoreCase))File.Delete(Shortcut);
-            }
-            Registry.CurrentUser.DeleteSubKey(RegistryKeyName,false);
 #endif
-            if(!Directory.EnumerateFileSystemEntries(Root).Any())Directory.Delete(Root,false);
+#endif
+
+#if REMOVE_ONLY || INSTALL_TEST
+        static void Uninstall(){
+            using(Reserve()){
+                CheckFolder();
+                if(!File.Exists(Uninstaller))return;
+#if !INSTALL_TEST
+                if(AssemblyName.GetAssemblyName(Uninstaller).Version!=BuildVersion)
+                    throw new InvalidOperationException("时隙版本已改变，请从 Windows 设置重新卸载。");
+#endif
+                foreach(string name in Files)File.Delete(Path.Combine(Root,name));
+#if !INSTALL_TEST
+                if(File.Exists(Shortcut)){
+                    dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                    dynamic link=shell.CreateShortcut(Shortcut);
+                    if(String.Equals((string)link.TargetPath,MainFile,StringComparison.OrdinalIgnoreCase))File.Delete(Shortcut);
+                }
+                Registry.CurrentUser.DeleteSubKey(RegistryKeyName,false);
+#endif
+                if(!Directory.EnumerateFileSystemEntries(Root).Any())Directory.Delete(Root,false);
+            }
         }
-        static DialogResult Ask(string text,MessageBoxButtons b=MessageBoxButtons.OK){
-            return MessageBox.Show(text,"时隙  "+VersionName, b,MessageBoxIcon.Information);
+
+        static bool SamePath(string a,string b){
+            return String.Equals(Path.GetFullPath(a),Path.GetFullPath(b),StringComparison.OrdinalIgnoreCase);
         }
+        static bool CanRemove(string exe,string command){
+            if(!File.Exists(Uninstaller))return false;
+            if(command=="/uninstall")return SamePath(exe,Uninstaller);
+            const string prefix="Shixi-Uninstall-";
+            string name=Path.GetFileNameWithoutExtension(exe);
+            Guid id;
+            return command=="/remove"&&name.StartsWith(prefix,StringComparison.Ordinal)&&
+                Guid.TryParseExact(name.Substring(prefix.Length),"N",out id)&&
+                SamePath(exe,Path.Combine(Path.GetTempPath(),name+".exe"));
+        }
+#endif
+
+#if INSTALL_TEST
+        static void Require(bool ok,string reason){if(!ok)throw new Exception(reason);}
+        static void CheckInstalled(){
+            using(var package=Assembly.GetExecutingAssembly().GetManifestResourceStream("package.zip"))
+            using(var zip=new ZipArchive(package,ZipArchiveMode.Read)){
+                foreach(string name in Files){
+                    var entry=zip.GetEntry(name==RemoveName?RemoveEntry:name);
+                    Require(new FileInfo(Path.Combine(Root,name)).Length==entry.Length,"Payload mismatch: "+name);
+                }
+            }
+            Require(!File.Exists(Path.Combine(Root,RemoveEntry)),"Duplicate uninstaller.");
+            Require(!CanRemove(Path.Combine(Root,RemoveEntry),"/uninstall")&&!CanRemove(Uninstaller,"")&&
+                CanRemove(Uninstaller,"/uninstall"),"Portable executable guard.");
+        }
+        static int Exercise(string[] args){
+            int previous=-1;
+            Install(n=>{Require(n>=previous&&n<=100,"Progress order.");previous=n;});
+            Require(previous==100,"Missing progress.");
+            CheckInstalled();
+            using(Reserve()){
+                try{Install(delegate{});throw new Exception("Concurrent setup.");}catch(InvalidOperationException){}
+            }
+
+            // Simulate the old six-file install and an optional real previous-version
+            // assembly. Fail after *all* replacements, including the uninstaller.
+            foreach(var name in Files.Skip(6).Where(n=>n!=RemoveName))File.Delete(Path.Combine(Root,name));
+            if(args.Length>1){
+                File.Copy(args[1],MainFile,true);
+                try{Install(delegate{});throw new Exception("Downgrade accepted.");}catch(InvalidOperationException){}
+                Require(AssemblyName.GetAssemblyName(MainFile).Version>BuildVersion,"Newer app replaced.");
+            }
+            if(args.Length>0)File.Copy(args[0],MainFile,true);
+            var oldVersion=AssemblyName.GetAssemblyName(MainFile).Version;
+            string data=Path.Combine(Fixture,"planner.sqlite3"),prefs=Path.Combine(Fixture,"preferences.json");
+            string userFile=Path.Combine(Root,"keep.txt");
+            File.WriteAllText(data,"calendar");File.WriteAllText(prefs,"settings");File.WriteAllText(userFile,"personal");
+            string license=Path.Combine(Root,"LICENSE.txt");
+            File.WriteAllText(license,"before");File.WriteAllText(Uninstaller,"legacy");
+            // A sharing violation half way through should also restore the app.
+            using(File.Open(license,FileMode.Open,FileAccess.Read,FileShare.None)){
+                try{Install(delegate{});throw new Exception("Locked file was replaced.");}
+                catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+            Require(AssemblyName.GetAssemblyName(MainFile).Version==oldVersion,"Partial rollback failed.");
+            try{
+                Install(n=>{if(n==99)throw new IOException("simulated");});
+                throw new Exception("Expected rollback.");
+            }catch(IOException e){if(e.Message!="simulated")throw;}
+            Require(File.ReadAllText(license)=="before"&&File.ReadAllText(Uninstaller)=="legacy"&&
+                AssemblyName.GetAssemblyName(MainFile).Version==oldVersion,"Old files were not restored.");
+            Require(Files.Skip(6).Where(n=>n!=RemoveName).All(n=>!File.Exists(Path.Combine(Root,n))),"New file not rolled back.");
+            Require(!Directory.EnumerateDirectories(Root).Any(),"Staging directory left behind.");
+
+            Install(delegate{});
+            CheckInstalled();
+            Require(File.ReadAllText(license)!="before"&&AssemblyName.GetAssemblyName(MainFile).Version==BuildVersion,"Upgrade failed.");
+            Uninstall();
+            Require(File.ReadAllText(data)=="calendar"&&File.ReadAllText(prefs)=="settings"&&
+                File.ReadAllText(userFile)=="personal"&&Directory.EnumerateFileSystemEntries(Root).Count()==1,"Data changed.");
+            File.Delete(userFile);Directory.Delete(Root,false);File.Delete(data);File.Delete(prefs);Directory.Delete(Fixture,false);
+            Console.WriteLine("PASS isolated install, progress, rollback, upgrade, portable guard and removal with data preserved");
+            return 0;
+        }
+#endif
+
         [STAThread] static int Main(string[] args){
+#if INSTALL_TEST
+            try{return Exercise(args);}
+            catch(Exception test){Console.Error.WriteLine(test.GetType().Name+"  "+test.Message);return 1;}
+#else
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-#if INSTALL_TEST
-            Install();if(!Installed())throw new Exception();
-            string sample=Path.Combine(Path.GetDirectoryName(Root),"planner.sqlite3");
-            File.WriteAllText(sample,"calendar");
-            File.WriteAllText(Path.Combine(Root,"LICENSE.txt"),"before");
-            try{Install(true);throw new Exception("Expected rollback");}catch(IOException e){if(e.Message!="simulated")throw;}
-            if(!Installed()||File.ReadAllText(Path.Combine(Root,"LICENSE.txt"))!="before")throw new Exception("Rollback");
-            Install();
-            if(!Installed()||File.ReadAllText(Path.Combine(Root,"LICENSE.txt"))=="before")throw new Exception("Update");
-            Uninstall();
-            if(Directory.Exists(Root)||File.ReadAllText(sample)!="calendar")throw new Exception("Uninstall");
-            Console.WriteLine("PASS local install, rollback, reinstall, uninstall without registry changes");
-            return 0;
-#else
             try{
-                if(args.Length==1&&args[0]=="/uninstall"){
-                    VerifyClosed();CheckFolder();
+#if REMOVE_ONLY
+                string command=args.Length==1?args[0]:"";
+                if(!CanRemove(Application.ExecutablePath,command)){
+                    Ask("如需卸载时隙，请打开 Windows 设置中的「应用」。");
+                    return 0;
+                }
+                if(command=="/uninstall"){
+                    CheckFolder();
                     string tmp=Path.Combine(Path.GetTempPath(),"Shixi-Uninstall-"+Guid.NewGuid().ToString("N")+".exe");
-                    File.Copy(Application.ExecutablePath,tmp);
+                    File.Copy(Uninstaller,tmp);
                     Process.Start(new ProcessStartInfo(tmp,"/remove"){UseShellExecute=false});
                     return 0;
                 }
-                if(args.Length==1&&args[0]=="/remove"){
-                    if(!Path.GetFileName(Application.ExecutablePath).StartsWith("Shixi-Uninstall-")||!File.Exists(Uninstaller))return 1;
-                    Thread.Sleep(850);
-                    if(Ask("卸载时隙？本机日程和备份将保留在 %LOCALAPPDATA%\\Shixi。",MessageBoxButtons.YesNo)!=DialogResult.Yes)return 0;
-                    Uninstall();Ask("已卸载时隙。本机日程已保留。");return 0;
-                }
+                if(Ask("卸载时隙？日程和备份会保留在本机。",MessageBoxButtons.YesNo)!=DialogResult.Yes)return 0;
+                Uninstall();
+                Ask("时隙已卸载。本机日程已保留。");
+#else
                 if(!HasRuntime()){
-                    if(Ask("请先安装 Microsoft Edge WebView2 运行时，再重新打开安装包。现在打开微软官方下载页吗？",MessageBoxButtons.YesNo)==DialogResult.Yes)
+                    if(Ask("时隙需要 Microsoft Edge WebView2 运行时。现在打开微软官方下载页吗？",MessageBoxButtons.YesNo)==DialogResult.Yes)
                         Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/#download");
                     return 1;
                 }
-                string action=Installed()?"更新":"安装";
-                using(var form=new Form()){
-                    form.ClientSize=new Size(504,285);form.AutoScaleMode=AutoScaleMode.Dpi;
-                    form.AutoScaleDimensions=new SizeF(96,96);
-                    form.FormBorderStyle=FormBorderStyle.FixedDialog;form.MaximizeBox=false;form.MinimizeBox=false;
-                    form.StartPosition=FormStartPosition.CenterScreen;form.Text=action+"时隙";
-                    form.BackColor=Color.White;form.Font=new Font("Microsoft YaHei UI",10F);
-                    form.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-                    var image=new PictureBox{Left=28,Top=25,Width=52,Height=52,Image=new Icon(form.Icon,48,48).ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom};
-                    var heading=new Label{Left=95,Top=29,Width=380,Height=45,Font=new Font(form.Font.FontFamily,18,FontStyle.Bold),Text="时隙    "+VersionName};
-                    var details=new Label{Left=30,Top=93,Width=443,Height=118,ForeColor=Color.FromArgb(52,65,91),Text="仅为当前 Windows 用户"+action+"，可从开始菜单打开。\r\n日程保存在本机，更新会保留原有数据。\r\n\r\n"+Root};
-                    var go=new Button{Left=334,Top=222,Width=139,Height=40,Text=action+"并打开",BackColor=Color.FromArgb(36,76,230),ForeColor=Color.White,FlatStyle=FlatStyle.Flat,DialogResult=DialogResult.OK};
-                    var cancel=new Button{Left=225,Top=222,Width=93,Height=40,Text="取消",FlatStyle=FlatStyle.Flat,DialogResult=DialogResult.Cancel};
-                    cancel.FlatAppearance.BorderColor=Color.LightGray;
-                    form.Controls.AddRange(new Control[]{image,heading,details,cancel,go});
-                    form.AcceptButton=go;form.CancelButton=cancel;
-                    if(form.ShowDialog()!=DialogResult.OK)return 0;
-                }
-                Install();
-                Process.Start(new ProcessStartInfo(MainFile){UseShellExecute=false,WorkingDirectory=Root});
+                if(ShowInstall())Process.Start(new ProcessStartInfo(MainFile){UseShellExecute=false,WorkingDirectory=Root});
+#endif
                 return 0;
             }catch(Exception e){
                 MessageBox.Show(e.Message,"时隙 · 操作未完成",MessageBoxButtons.OK,MessageBoxIcon.Error);

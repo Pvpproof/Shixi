@@ -11,7 +11,7 @@ const pad = n => String(n).padStart(2, '0');
 const fmt = n => pad(Math.floor(n / 60)) + ':' + pad(n % 60);
 const range = (s, e) => fmt(s) + ' – ' + fmt(e);
 const spanOf = t => range(t.start, end(t));
-const lengthOf = n => n >= 120 ? Math.floor(n / 60) + ' 小时' + (n % 60 ? ' ' + n % 60 + ' 分钟' : '') : n + ' 分钟';
+const lengthOf = n => n >= 60 ? Math.floor(n / 60) + ' 小时' + (n % 60 ? ' ' + n % 60 + ' 分钟' : '') : n + ' 分钟';
 const dayKey = d => String(d.getFullYear()).padStart(4,'0') + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate());
 const parseDay = k => new Date(k + 'T12:00:00');
 const minutes = d => d.getHours()*60 + d.getMinutes();
@@ -21,6 +21,19 @@ const firstDate = '1000-01-01', lastDate = '9999-12-31';
 const DAY = 1440;
 
 const glyph={
+ search:'M17 10.5a6.7 6.7 0 11-13.4 0 6.7 6.7 0 1113.4 0zM15.4 15.4 21 21',
+ mic:'M8.6 5.5a3.4 3.4 0 116.8 0v5.2a3.4 3.4 0 11-6.8 0zM5 10a7 7 0 0014 0M12 17v4M9 21h6',
+ stop:'M6 5h12q1 0 1 1v12q0 1-1 1H6q-1 0-1-1V6q0-1 1-1Z',
+ more:'M5 12h.1M12 12h.1M19 12h.1',
+ calendar:'M7 3v4m10-4v4M3.5 10h17M6 5h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V8q0-3 3-3zM8 14h.1m4 0h.1m4 0h.1M8 17h.1m4 0h.1',
+ replace:'M4 7h15l-4-4M20 17H5l4 4M19 7l-4 4M5 17l4-4',
+ copy:'M11 9h8q2 0 2 2v8q0 2-2 2h-8q-2 0-2-2v-8q0-2 2-2zM15 6V5q0-2-2-2H5Q3 3 3 5v8q0 2 2 2h1',
+ now:'M4 13 20 4l-8 16-1-6-7-1z',
+ inbox:'M2 14l3-9h14l3 9v4q0 2-2 2H4q-2 0-2-2zM2 14h6l2 2h4l2-2h6',
+ sunrise:'M3 17h18M7 17a5 5 0 0110 0M5 10l1 1M19 10l-1 1M12 5v3M6 20h12',
+ moon:'M20 15.5A9 9 0 018.5 4a8.6 8.6 0 1011.5 11.5z',
+ sort:'M3 6h11M3 11h8M3 16h6M18 4v16m-3-3 3 3 3-3',
+ star:'M12 2l3.1 6.3L22 9.2l-5 4.9 1.2 6.9-6.2-3.3L5.8 21 7 14.1 2 9.2l6.9-.9z',
  mini:'M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM14 4v16M6 12h5m-3-3 3 3-3 3',
  expand:'M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM14 4v16M6 12h5m-2-3-3 3 3 3',
  settings:'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M13 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0m5 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0m-8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
@@ -46,294 +59,314 @@ const glyph={
  list:'M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1',arrow:'M4 12h16M14 6l6 6-6 6'
 };
 function icon(name,n=18,w=1.7){return `<svg width="${n}" height="${n}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${glyph[name]||glyph.list}"/></svg>`}
-const logo=`<svg width="37" height="37" viewBox="0 0 38 38" class="logo" aria-hidden="true"><g fill="currentColor"><path d="M2 27L12 4h7L9 27z"/><path d="M9 34L22 4h7L16 34z"/><path d="M19 34l10-23h7L26 34z"/></g></svg>`;
-const grip=`<svg class="grip" width="12" height="20" viewBox="0 0 12 20" fill="currentColor" aria-hidden="true">${[4,10,16].map(y=>`<circle cx="3" cy="${y}" r="1.3"/><circle cx="9" cy="${y}" r="1.3"/>`).join('')}</svg>`;
-function btn(act,label,symbol,extra='',n=18,cl=''){return `<button type="button" class="ico ${cl}" data-action="${act}" aria-label="${label}" title="${label}" ${extra}>${icon(symbol,n)}</button>`}
+function btn(act,label,symbol,extra='',n=18,cl=''){return `<button type="button" class="ico ${cl}" data-action="${act}" aria-label="${label}" title="${label}" ${extra}>${icon(symbol,n,symbol==='more'?3.6:1.8)}</button>`}
 
 
 const categories = {list:'事项',pen:'创作',book:'学习',meet:'会议',phone:'通话',mail:'邮件',
   slides:'演示',folder:'工作',cup:'休息',weight:'运动',package:'生活'};
-const twoHands = (() => {
-  const point = (i,r) => [84 + Math.sin(i*Math.PI/30)*r, 84 - Math.cos(i*Math.PI/30)*r].map(n => n.toFixed(2));
-  let marks = '';
-  for (let i=0; i<60; i++){
-    const [x,y]=point(i,i%5 ? 71 : 65),[u,v]=point(i,75);
-    marks+=`<path d="M${x} ${y}L${u} ${v}" stroke="white" stroke-width="${i%5 ? .9 : 1.8}" opacity="${i%5 ? .54 : .97}" stroke-linecap="round"/>`;
-    if(i%5===0){
-      const [xx,yy]=point(i,53);
-      marks+=`<text x="${xx}" y="${Number(yy)+3.8}" text-anchor="middle" font-size="11.3" font-weight="500" fill="white">${i/5||12}</text>`;
-    }
-  }
-  return `<svg class="dial" viewBox="0 0 168 168" aria-hidden="true">
-    <circle cx="84" cy="84" r="81" stroke="#fff" stroke-opacity=".19" stroke-width=".8" fill="#fff" fill-opacity=".03"/>
-    ${marks}<g stroke-linecap="round" stroke="#fff">
-      <path class="hour-hand" d="M84 90V47" stroke-width="4"/>
-      <path class="minute-hand" d="M84 92V24" stroke-width="2.4"/>
-      <path class="second-hand" d="M84 97V16" stroke="#ff755a" stroke-width="1.3"/>
-      <circle cx="84" cy="84" r="3.4" fill="#ff725b" stroke-width="1.6"/>
-    </g></svg>`;
-})();
 
-let clockDate = new Date(), today = dayKey(clockDate), now = minutes(clockDate);
-let date = today, tab = 'agenda', zoom = 1, ppm = 2, top = 0;
-let selected = null, filter = null, drag = null, resize = null, grab = null;
-let skipClick = false, toastTimer, ready = false, mode = miniView();
-let pointer = null, autoScroll = 0, cursorTime = null;
-const pages = new Map();
-
-function model(){
-  if(!pages.has(date)){
-    if(pages.size>=24) pages.delete(pages.keys().next().value);
-    pages.set(date,{list:kit.read(date),undo:[],redo:[]});
-  }
-  return pages.get(date);
+const addDays=(key,n)=>{const d=parseDay(key);d.setDate(d.getDate()+n);return dayKey(d);};
+const validKey=k=>/^\d{4}-\d{2}-\d{2}$/.test(k)&&k>=firstDate&&k<=lastDate&&dayKey(parseDay(k))===k;
+const monday=k=>addDays(k,-((parseDay(k).getDay()+6)%7));
+const shortDay=k=>k===today?'今天':k===addDays(today,1)?'明天':k===addDays(today,-1)?'昨天':(parseDay(k).getMonth()+1)+'月'+parseDay(k).getDate()+'日';
+const labelDay=k=>shortDay(k)+'  周'+'日一二三四五六'[parseDay(k).getDay()];
+const shortLen=n=>n<60?n+' 分钟':Math.floor(n/60)+' 小时'+(n%60?' '+n%60+' 分':'');
+const brief=n=>n<60?n+'分':Math.floor(n/60)+'时'+(n%60?n%60+'分':'');
+const S=window.Slots, journal=S.journal(kit.read,kit.write);
+let clockDate=new Date(), today=dayKey(clockDate), now=minutes(clockDate);
+let date=today, tab='agenda', zoom=1, ppm=2, top=0;
+let selected=null, filter=null, drag=null, resize=null, grab=null, marquee=null;
+let skipClick=false, toastTimer, ready=false, mode=miniView(), saving=false;
+let pointer=null, autoScroll=0, cursorTime=null, expandedDone=false, highlighted=null;
+let voiceSession=0, liveVoice=null, sortByTime=false, overview=false;
+let activeSlot=null;
+const list=()=>kit.read(date);
+const item=id=>list().find(t=>t.id===id);
+const scheduled=()=>S.ordered(list());
+const queue=()=>list().filter(t=>t.start==null&&!t.done).sort((a,b)=>sortByTime?a.mins-b.mins:0);
+const next=()=>scheduled().find(t=>date===today&&end(t)>now&&!t.done);
+const availableFrom=()=>date===today?now:0;
+const suggestFrom=k=>k===today?now:8*60;
+const fits=(t,[a,b])=>b-a>=t.mins;
+const gaps=(except=null,from=availableFrom())=>S.gaps(list(),except,from);
+const update=t=>S.insert(list(),t);
+function suggestionsFor(t){
+  const from=suggestFrom(date);
+  let choices=S.slots(list(),t.mins,from,t.id).filter(s=>t.start!==s.start);
+  if(!choices.length && from>0 && date!==today)choices=S.slots(list(),t.mins,0,t.id).filter(s=>s.start!==t.start);
+  return choices;
 }
-const list = () => model().list;
-const item = id => list().find(t=>t.id===id);
-const scheduled = () => list().filter(t=>t.start!=null).sort((a,b)=>a.start-b.start);
-const queue = () => list().filter(t=>t.start==null).sort((a,b)=>Number(a.done)-Number(b.done));
-const next = () => scheduled().find(t=>date===today && end(t)>now && !t.done);
-const availableFrom = () => date===today ? now : 0;
-const fits = (t,[a,b]) => b-a>=t.mins;
-function gaps(except=null, from=availableFrom()){
-  const out=[];
-  let a=from;
-  for(const t of scheduled()){
-    if(t.id===except) continue;
-    if(t.start>a) out.push([a,t.start]);
-    a=Math.max(a,end(t));
-  }
-  if(a<DAY) out.push([a,DAY]);
-  return out;
-}
-function createId(){
+function createId(day=date) {
   let id;
-  do { id=crypto.getRandomValues(new Uint32Array(1))[0] & 0x7fffffff; }
-  while(id===0 || item(id));
+  do{id=crypto.getRandomValues(new Uint32Array(1))[0]&0x7fffffff;}
+  while(!id||kit.read(day).some(t=>t.id===id));
   return id;
 }
-function update(t){
-  if(t.start!=null && !t.original) t={...t,original:{start:t.start,mins:t.mins}};
-  return item(t.id) ? list().map(old=>old.id===t.id?t:old) : [t,...list()];
-}
-function toast(message, undo=false){
+function toast(message,undo=false){
   clearTimeout(toastTimer);
   $('snack').innerHTML=`<span class="cut">${esc(message)}</span>`+(undo?'<button data-action="undo">撤销</button>':'');
   $('snack').classList.add('show');
-  toastTimer=setTimeout(clearToast,3200);
+  toastTimer=setTimeout(clearToast,3600);
 }
-function clearToast(){ $('snack').classList.remove('show');$('snack').textContent=''; }
-function clear(){selected=null;filter=null;cursorTime=null;}
-function commit(items,message,opts={}){
-  const m=model();
-  try{
-    if(kit.save(date,items)===false) throw new Error('Unable to save');
-  }catch{
-    clear();paint();
-    if($('modal').open && $('error')) $('error').textContent='保存失败，请检查本地存储。';
-    else toast('保存失败，请检查本地存储');
+function clearToast(){$('snack').classList.remove('show');$('snack').textContent='';}
+function clear(){activeSlot=null;selected=null;filter=null;cursorTime=null;hideMenu();}
+async function commit(items,message,opts={}){
+  if(saving)return;
+  const from=date;
+  let to=opts.date||date;
+  if(!validKey(to))return;
+  if(items?.length>1024)return reportError('当天已满，请选择其他日期。');
+  saving=true;
+  try {
+    if(opts.history){
+      to=await journal.travel(date,opts.history);
+      if(!to)return;
+    }else{
+      const changes={};
+      if(opts.leave)changes[from]=opts.leave;
+      changes[to]=items;
+      await journal.save(changes);
+    }
+  }catch(err){
+    if(!$('modal').open){clear();paint();}
+    reportError(err.message||'没有保存。请检查本地存储。');
     return;
-  }
-  // An edit replaces objects, leaving every undo snapshot immutable.
-  if(opts.history){
-    m[opts.history].pop();
-    m[opts.history==='undo'?'redo':'undo'].push(m.list);
-  }else{
-    m.undo.push(m.list);
-    if(m.undo.length>50) m.undo.shift();
-    m.redo=[];
-  }
-  m.list=items;
-  if($('modal').open) $('modal').close();
+  }finally{saving=false;}
+  if($('modal').open)closeModal();
   clear();
-  if(opts.tab) tab=opts.tab;
-  if(opts.at!=null) bringIntoView(opts.at,opts.mins||0);
-  paint(opts.at!=null||opts.tab!=null);
-  if(opts.tab==='tasks') $('tasks').scrollTop=0;
+  date=to;
+  if(opts.tab)tab=opts.tab;
+  if(from!==date)top=todayAnchor();
+  if(opts.at!=null)bringIntoView(opts.at,opts.mins||0);
+  highlighted=opts.id??null;
+  paint(opts.at!=null||opts.tab!=null||from!==date);
+  if(opts.tab==='tasks')$('tasks').scrollTop=0;
   toast(message,!opts.history);
+  highlighted=null;
+}
+function reportError(text){
+  if($('modal').open&&$('error'))$('error').textContent=text;
+  else toast(text);
 }
 function history(move){
-  const stack=model()[move];
-  if(stack.length) commit(stack[stack.length-1],move==='undo'?'已撤销':'已重做',{history:move});
+  if(journal.has(date,move))commit(null,move==='undo'?'已撤销':'已重做',{history:move});
 }
 function assign(t,s){
-  if(!t||!gaps(t.id,0).some(([a,b])=>s>=a&&s+t.mins<=b)) return toast('这段空档放不下该事项');
+  if(!t||!gaps(t.id,0).some(([a,b])=>s>=a&&s+t.mins<=b))return toast('这段空档放不下该事项');
   if(t.start===s){clear();paint();return;}
-  commit(update({...t,start:s}),`已安排在 ${range(s,s+t.mins)}`,{tab:'agenda',at:s,mins:t.mins});
+  commit(update({...t,start:s}),`已安排在 ${range(s,s+t.mins)}`,{id:t.id,tab:'agenda',at:s,mins:t.mins});
 }
 function unschedule(t){
-  if(!t||t.start==null) return;
-  commit([{...t,start:null},...list().filter(v=>v.id!==t.id)],'已放回待安排',{tab:'tasks'});
+  if(!t||t.start==null)return;
+  commit([{...t,start:null},...list().filter(v=>v.id!==t.id)],'已放回待安排',{id:t.id,tab:'tasks'});
 }
 function toggleDone(t){
-  if(!t) return;
-  const next={...t,done:!t.done};
-  if(!next.done) delete next.actual;
-  commit(update(next),next.done?'已完成':'已恢复为未完成');
+  if(!t)return;
+  const changed={...t,done:!t.done};
+  if(!changed.done)delete changed.actual;
+  commit(update(changed),changed.done?'已完成「'+t.title+'」':'已恢复为未完成',{id:t.id});
 }
 function todayAnchor(){
-  if(date===today) return Math.max(0,now-60);
+  if(date===today)return Math.max(0,now-65);
   const first=scheduled()[0];
-  return first ? Math.max(0,first.start-25) : 8*60;
+  return first?Math.max(0,first.start-25):8*60;
 }
-function goDay(key){
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(key)||key<firstDate||key>lastDate||dayKey(parseDay(key))!==key) return;
-  if($('modal').open) $('modal').close();
-  clear();clearToast();date=key;tab='agenda';top=todayAnchor();paint(true);$('tasks').scrollTop=0;
+function goDay(key,anchor=null){
+  if(!validKey(key)||saving)return;
+  if($('modal').open)closeModal();
+  clear();clearToast();
+  date=key;tab='agenda';expandedDone=false;top=anchor??todayAnchor();paint(true);$('tasks').scrollTop=0;
 }
-function shiftDay(delta){
-  const d=parseDay(date); d.setDate(d.getDate()+delta); goDay(dayKey(d));
-}
+const shiftDay=n=>goDay(addDays(date,n));
 
-function dateTitle(short=false){
-  const dt=parseDay(date);
-  const weekday='星期'+'日一二三四五六'[dt.getDay()];
-  const otherYear=dt.getFullYear()!==clockDate.getFullYear();
-  const year=otherYear?`<span class="year">${dt.getFullYear()} 年</span>`:'';
-  return `<div class="date ${otherYear?'other-year':''}">${logo}
-    <button class="date-open" title="选择日期　${date}" aria-label="选择日期，当前 ${date} ${weekday}" data-action="calendar">
-    <span class="date-number">${year}${dt.getMonth()+1}<em>月</em>${dt.getDate()}<em>日</em></span>${icon('down',14)}</button>
-    ${short?'':`<span class="weekday">${weekday}</span>`}</div>`;
-}
-function nav(){
-  return `<div class="row nav-days">${btn('prev','前一天','prev',date===firstDate?'disabled':'',16)}
-  <button data-action="today" class="today" title="回到今天的当前时段 · T">今天</button>
-  ${btn('next','后一天','next',date===lastDate?'disabled':'',16)}</div>`;
-}
-function viewButtons(compact=false){
-  return `${btn('mode',compact?'展开窗口':'迷你窗口',compact?'expand':'mini', '',18)}
-          ${btn('settings','设置','settings','',18)}`;
-}
-function undoTools(){
-  const m=model();
-  return btn('undo','撤销 · Ctrl + Z','undo',m.undo.length?'':'disabled',16)
-       + btn('redo','重做 · Ctrl + Y','redo',m.redo.length?'':'disabled',16);
-}
-function header(){
-  $('toolbar').innerHTML=`${dateTitle()}${nav()}<div class="row toolbar-tools">
-    ${undoTools()}<i class="vline"></i>
-    ${btn('zoom-','缩小时间轴','minus',zoom<=.7?'disabled':'',16)}
-    <button class="zoom-label mono" title="还原时间轴比例" data-action="zoom">${Math.round(zoom*100)}%</button>
-    ${btn('zoom+','放大时间轴','plus',zoom>=2.5?'disabled':'',16)}
-    <i class="vline"></i>${viewButtons()}</div>`;
-  $('timeline').setAttribute('aria-label',date+' 的日程');
-}
-function clock(){
-  const t=next(),n=scheduled().length,dt=parseDay(date);
-  let caption='当前空闲',note='今天还没有安排';
-  if(date!==today){
-    caption=date<today?'过去的安排':'未来的安排';
-    note=n?'共 '+n+' 项，已完成 '+scheduled().filter(t=>t.done).length+' 项':'还没有安排';
-  }else if(t){
-    if(t.start<=now){caption='当前安排';note=t.title}
-    else note='还有 '+lengthOf(t.start-now);
-  }else if(n) note='今天没有后续安排';
-  return `<button class="watch" data-action="today" title="回到现在 · ${esc(note)}">
-    <span class="watch-text"><span class="row watch-caption"><i class="light"></i>${caption}</span>
-    <span class="watch-time">${date===today?fmt(now):pad(dt.getMonth()+1)+'.'+pad(dt.getDate())}</span>
-    <span class="watch-note cut">${esc(note)}</span></span>${twoHands}</button>`;
-}
-function rotateClock(d){
-  const dial=document.querySelector(mode?'#mini .dial':'#watch .dial');
-  if(!dial) return;
-  const s=d.getSeconds(),m=d.getMinutes()+s/60,h=d.getHours()+m/60;
-  for(const [selector,deg] of [['hour',30*h],['minute',6*m],['second',6*s]]){
-    dial.querySelector('.'+selector+'-hand').setAttribute('transform',`rotate(${deg} 84 84)`);
-  }
-}
-function tick(){
-  const d=new Date();
-  rotateClock(d);
-  if(!ready||drag||resize||grab!=null||document.querySelector('dialog[open]')) return;
-  const key=dayKey(d),newNow=minutes(d);
-  if(today===key&&newNow===now) return;
-  const rolled=today!==key,follow=today===date;
-  today=key;now=newNow;clockDate=d;
-  if(rolled&&follow){goDay(today);return;}
-  if(date===today||rolled){
-    if(filter&&date===today&&filter[0]<now) filter=null;
-    paint();
-  }
-}
-
-
-function blank(){
-  if(filter){
-    return `<div class="blank filter-blank">
-      <p>没有合适的待安排事项</p>
-      <button class="new-box" data-action="new">${icon('plus',16)}在 ${fmt(filter[0])} 新建</button>
-      <button class="subtle" data-action="cancel">保留空档</button></div>`;
-  }
-  return `<div class="blank">
-    <svg class="stack" viewBox="0 0 164 124" fill="none" aria-hidden="true">
-      <g stroke="#a3b9e8" stroke-linejoin="round">
-        <path d="M21 43l71-20 18 67-71 20z" fill="#e2ebff"/>
-        <path d="M35 28l75-8 7 73-75 8z" fill="#f4f7ff"/>
-        <rect x="49" y="26" width="78" height="72" rx="5" fill="white" transform="rotate(8 88 62)"/>
-      </g>
-      <g transform="rotate(8 88 62)">
-        <path stroke="#264ee9" stroke-width="3" d="M61 39h34"/>
-        <path stroke="#cbd7f4" stroke-width="2" d="M62 58h50M62 68h36m-36 9h45"/>
-        <path stroke="#3355c6" stroke-width="2" stroke-linecap="round" d="M114 33v-8a5 5 0 0 0-10 0v13a3 3 0 0 0 6 0V28"/>
-      </g>
-      <circle cx="122" cy="86" r="15" fill="#254de9"/>
-      <path d="M122 79v14m-7-7h14" stroke="white" stroke-width="2" stroke-linecap="round"/>
-    </svg>
-    <p>${list().length?'暂时没有待安排事项':'这一天，从一件事开始'}</p>
-    <button class="new-box" data-action="new">添加事项<kbd>N</kbd></button>
+function dateTitle(){
+  const dt=parseDay(date),week='星期'+'日一二三四五六'[dt.getDay()];
+  const year=dt.getFullYear()===clockDate.getFullYear()?'':`<small>${dt.getFullYear()}年</small>`;
+  return `<div class="date row">
+    <button class="date-open" title="选择日期　${date}" aria-label="选择日期，当前 ${date} ${week}" data-action="calendar">
+      <span class="date-number">${year}${dt.getMonth()+1}<em>月</em>${dt.getDate()}<em>日</em></span>${icon('down',15,2.1)}
+    </button>
   </div>`;
 }
-function taskRow(t,compact=false){
-  const target=compact ? (filter||gaps().find(g=>fits(t,g))) : null;
-  const priority=!t.done&&!!t.original;
-  const subtitle=t.done?'已完成':compact ? (target?range(target[0],target[0]+t.mins):'暂无合适空档')
-    :priority?'原定 '+fmt(t.original.start)+' · 待重排':'';
-  const action=compact?`data-action="quick" data-id="${t.id}"`:`data-item="${t.id}"`;
-  return `<div class="task ${priority?'prio':''} ${selected===t.id?'selected':''} ${t.done?'checked':''}" ${action}
-    role="button" tabindex="0" title="${esc(t.title)} · ${compact?'点击安排':'点击找空档，或拖入时间轴'}">
-    ${compact?'':grip}<span class="task-glyph ${t.kind}">${icon(t.done?'done':t.kind)}</span>
-    <div class="grow"><div class="task-title cut">${esc(t.title)}</div>
-    ${subtitle?`<div class="task-caption cut">${subtitle}</div>`:''}</div>
-    <span class="row duration"><b>${t.mins}</b>分钟</span>
-    ${btn('edit','编辑事项','pen','data-id="'+t.id+'"',16,'edit')}</div>`;
+function nav(){
+  return `<div class="row nav-days">${btn('prev','前一天 · ←','prev',date===firstDate?'disabled':'',15)}
+    <button data-action="today" class="today" title="回到今天 · T">今天</button>
+    ${btn('next','后一天 · →','next',date===lastDate?'disabled':'',15)}</div>`;
 }
-function displayedQueue(){
-  return queue().filter(t=>!filter||(!t.done&&fits(t,filter)));
+function viewButtons(compact=false){
+  return `${btn('mode',compact?'展开窗口':'迷你窗口',compact?'expand':'mini','',19)}
+    ${btn('settings','设置','settings','',18)}`;
 }
-function drawer(){
-  const p=item(selected),q=displayedQueue(),head=filter?range(...filter):'待安排';
-  let hint=q.length?'点击或拖动事项，查看可用空档':'点击时间轴空档，直接安排事项';
-  if(filter) hint='点击事项，放入这段空档';
-  else if(p) hint=gaps(selected).some(g=>fits(p,g))?'点击高亮空档放入事项':'没有足够长的空档，可调整时长';
-  $('watch').innerHTML=clock();
-  $('taskHead').innerHTML=`<h2>${head}</h2><span class="count">${q.length}</span>
-    ${btn('new','新建事项 · N','plus','',19,'new action')}
-    ${filter?btn('cancel','显示全部待安排事项','close'):''}`;
-  $('tasks').innerHTML=q.length?q.map(t=>taskRow(t)).join(''):blank();
-  $('hint').className='row foot-hint'+(p||filter?' picked':'');
-  $('hint').innerHTML=icon('pointer',16)+`<span>${hint}</span>`+
-    (p||filter?'<button data-action="cancel" title="取消选择">Esc</button>':'');
+function undoTools(){
+  return btn('undo','撤销 · Ctrl + Z','undo',journal.has(date,'undo')?'':'disabled',16)
+    +btn('redo','重做 · Ctrl + Y','redo',journal.has(date,'redo')?'':'disabled',16);
+}
+function header(){
+  $('toolbar').innerHTML=`${dateTitle()}${nav()}
+    <div class="row toolbar-tools">
+      <div class="row segmented" aria-label="视图">
+      <button data-action="scale" aria-pressed="${!overview}" title="按时间比例安排 · A">时间轴</button>
+      <button data-action="outline" aria-pressed="${overview}" title="查看全天概览 · A">全天</button></div>
+      ${btn('search','搜索日程 · Ctrl + K','search','',19)}
+      <i class="separator"></i>${viewButtons()}
+    </div>`;
+  $('timeline').setAttribute('aria-label',date+' 的日程');
+  $('history').innerHTML=undoTools();
+  $('zoom').hidden=overview;
+  $('ruler').hidden=overview;
+  $('zoom').innerHTML=btn('zoom-','缩小时间轴','minus',zoom<=.6?'disabled':'',15)+
+    `<button class="zoom-label" title="还原时间轴比例" data-action="zoom">${Math.round(zoom*100)}%</button>`+
+    btn('zoom+','放大时间轴','plus',zoom>=2.5?'disabled':'',15);
+  let days='';
+  const start=monday(date);
+  for(let i=0;i<7;i++){
+    const key=addDays(start,i),n=parseDay(key).getDate();
+    const events=kit.read(key),selected=key===date;
+    days+=`<button data-action="date" data-key="${key}" aria-label="${key}，${events.length} 项"
+        aria-pressed="${selected}" title="${key}　${events.length} 项" ${!validKey(key)?'disabled':''}
+        class="week-day ${selected?'chosen':''} ${key===today?'current':''} ${i>4?'weekend':''}">
+      <span>${'周'+'一二三四五六日'[i]}</span><b>${n}</b>
+      <i class="day-dots">${events.slice(0,3).map(t=>`<i class="tint${t.tint}"></i>`).join('')}</i>
+    </button>`;
+  }
+  $('week').innerHTML=btn('prev-week','上一周','prev',validKey(addDays(date,-7))?'':'disabled',16)+days+
+    btn('next-week','下一周','next',validKey(addDays(date,7))?'':'disabled',16);
+}
+function clock(){
+  const t=next(),day=date===today,scheduledItems=scheduled();
+  let status,firstLine,action='today';
+  if(!day){
+    const total=scheduledItems.reduce((sum,it)=>sum+it.mins,0);
+    firstLine=date<today?'当日回顾':'当天计划';
+    status=total?'共 '+scheduledItems.length+' 项 · '+shortLen(total):'还没有安排';
+  }else if(t&&t.start<=now){
+    firstLine='剩 '+shortLen(end(t)-now);
+    status=t.title;
+    action='locate';
+  }else if(t){
+    firstLine=shortLen(t.start-now)+'后';
+    status=t.title;
+    action='locate';
+  }else{
+    firstLine='';
+    status=scheduledItems.length?'接下来没有安排':'今天还没有安排';
+  }
+  return `<button class="watch" data-action="${action}" title="${action==='locate'?'定位到「'+esc(status)+'」':'回到现在'}">
+    ${window.scenery(now)}
+    <span class="watch-text">
+      <span class="watch-time mono">${day?fmt(now):shortDay(date)}</span>
+      <span class="watch-note cut ${firstLine?'':'solo'}">${esc(firstLine)}<span>${esc(status)}</span></span>
+    </span></button>`;
+}
+function composer(){
+  return `<div class="composer row"><button data-action="capture" title="用一句话添加，比如「明天下午三点半开会」">
+      ${icon('plus',18,2)}<span>快速记录</span> <kbd>N</kbd></button>
+      ${btn('voice','语音记事 · V','mic','',19,'voice-btn')}</div>`;
+}
+function tick(){
+  if(!ready||drag||resize||marquee||saving||grab!==null||kit.open||$('modal').open||!$('menu').hidden)return;
+  const d=new Date(),key=dayKey(d),min=minutes(d);
+  if(key===today&&now===min)return;
+  const rolled=today!==key,follow=date===today;
+  clockDate=d;now=min;today=key;
+  if(rolled&&follow){goDay(today);return;}
+  if(date===today&&filter&&filter[0]<now)filter=null;
+  if(selected&&item(selected))activeSlot=suggestionsFor(item(selected))[0]?.start??null;
+  paint();
 }
 
+function blank(){
+  if(filter)return `<div class="blank"><p>这段时间放不下其他事项</p>
+    <button class="quiet" data-action="new">${icon('plus',16)}在 ${fmt(filter[0])} 新建</button></div>`;
+  return `<div class="blank">
+    <svg aria-hidden="true" width="106" height="84" viewBox="0 0 106 84" fill="none">
+      <defs>
+       <linearGradient id="tray" x2="0" y2="1"><stop stop-color="#fdfdff"/><stop offset="1" stop-color="#dfe7fc"/></linearGradient>
+       <linearGradient id="sheet" x2=".2" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#edf2ff"/></linearGradient>
+      </defs>
+      <ellipse cx="52" cy="76" rx="37" ry="3.5" fill="#636c9a" opacity=".09"/>
+      <path d="M13 51l12-26a5 5 0 0 1 5-3h46q4 0 5 3l12 26v16q0 6-6 6H19q-6 0-6-6z" fill="#cbd9fb" stroke="#b6c6eb"/>
+      <rect x="22" y="14" width="50" height="47" rx="5" transform="rotate(-10 22 14)" fill="#ebf0ff" stroke="#bbc9f1"/>
+      <g transform="rotate(8 57 37)"><rect x="34" y="7" width="45" height="55" rx="5" fill="url(#sheet)" stroke="#bccaf3"/>
+        <path d="M43 18h15" stroke="#7293ed" stroke-width="3" stroke-linecap="round"/>
+        <path d="M43 29h26M43 36h20M43 43h13" stroke="#c6d5f6" stroke-width="2.5" stroke-linecap="round"/>
+      </g><path d="M13 50h22q3 0 5 5 1 3 4 3h18q3 0 5-4l1-2q1-2 4-2h21v17q0 7-7 7H20q-7 0-7-7Z" fill="url(#tray)" stroke="#bac8ee"/>
+    </svg>
+    <p>${list().length?'没有待安排的事项':'先记下想做的事'}</p>
+    <small>${list().length?'可以把日程拖回这里':'按 V 说一句，或按 N 打字'}</small></div>`;
+}
+function taskRow(t,compact=false){
+  const target=compact?(filter?.[0]??suggestionsFor(t)[0]?.start):null;
+  const priority=!t.done&&!!t.original;
+  const subtitle=t.done?t.start!=null?spanOf(t):'已完成':compact?
+    (target!=null?'可排 '+range(target,target+t.mins):'暂无合适空档'):priority?'原定 '+fmt(t.original.start):'';
+  const attr=`data-id="${t.id}"`;
+  return `<div class="task tint${t.tint} ${selected===t.id?'selected':''} ${t.done?'checked':''} ${highlighted===t.id?'arrived':''}"
+      data-item="${t.id}" role="button" tabindex="0" title="${esc(t.title)} · ${t.done?'查看详情':compact?'点击安排':'点击找空档，或拖入时间轴'}">
+    <button class="task-glyph" data-action="done" ${attr} title="${t.done?'标为未完成':'标为完成'}" aria-label="${t.done?'标为未完成':'标为完成'}">
+      ${icon(t.done?'done':t.kind,18,1.8)}<i>${icon(t.done?'circle':'done',20,1.9)}</i></button>
+    <div class="grow"><div class="task-title cut">${esc(t.title)}</div>
+    ${subtitle?`<div class="task-caption cut">${subtitle}</div>`:''}</div>
+    <span class="duration">${shortLen(t.mins)}</span>
+    ${btn('menu','更多操作','more',attr,18,'more')}</div>`;
+}
+function displayedQueue(){return queue().filter(t=>!filter||fits(t,filter));}
+function suggestionsPanel(t){
+  const slots=suggestionsFor(t),a=suggestFrom(date);
+  const nearest=gaps(t.id,a)[0];
+  const few=nearest&&nearest[1]-nearest[0]<t.mins?nearest:null;
+  return `<section class="choices tint${t.tint}">
+    <div class="row choice-title"><i>${icon(t.kind)}</i><b class="cut grow">${esc(t.title)}</b><small>${brief(t.mins)}</small>${btn('edit','编辑事项','pen',`data-id="${t.id}"`,16)}</div>
+    <p>${few?`${fmt(few[0])} 只有 ${shortLen(few[1]-few[0])}，还差 ${brief(t.mins-(few[1]-few[0]))}`:`需要 ${lengthOf(t.mins)}`}</p>
+    <div class="candidates">
+      ${slots.slice(0,3).map((s,i)=>`<button class="${i===0?'target':''}" data-action="place" data-start="${s.start}" data-id="${t.id}">
+        <b>${range(s.start,s.end)}</b><small>${s.left?'余 '+brief(s.left):'正好'}</small>${icon('arrow',16)}</button>`).join('')}
+      ${slots.length?'':'<p>没有更晚的完整空档</p>'}
+    </div>${t.start!=null?`<button class="quiet" data-action="back" data-id="${t.id}">${icon('inbox',16)}放回待安排</button>`:''}
+    <button class="quiet" data-action="tomorrow" data-id="${t.id}">${icon('next',15)}移到次日再安排</button>
+  </section>`;
+}
+function drawer(){
+  const p=item(selected),q=displayedQueue(),done=list().filter(t=>t.done).sort((a,b)=>(a.start??DAY)-(b.start??DAY));
+  const suggest=p&&!drag?.active;
+  $('watch').innerHTML=clock();
+  $('quick').innerHTML=composer();
+  $('taskHead').innerHTML=`<h2>${suggest?'选择空档':filter?range(...filter):'待安排'}</h2>
+    ${suggest?'':`<span class="count">${q.length}</span>`}
+    <span class="grow"></span>
+    ${filter||suggest?btn('cancel','取消选择 · Esc','close','',17):q.length>1?btn('sort',sortByTime?'恢复添加顺序':'优先显示用时短的事项','sort','aria-pressed="'+sortByTime+'"',17):''}
+    ${!suggest?btn('new','新建事项 · Ctrl + N','plus','',19,'new'):''}`;
+  const pending=q.length?q.map(t=>taskRow(t)).join(''):blank();
+  $('tasks').innerHTML=suggest?suggestionsPanel(p):pending+
+    (!filter&&expandedDone&&done.length?`<div class="done-group"><h3>已完成</h3>${done.map(t=>taskRow(t)).join('')}</div>`:'');
+  $('hint').innerHTML=p||filter?`<span class="cut grow">${p?'点选空档，或拖到指定时间':'选择一件事放入空档'}</span>
+      <button class="quiet" data-action="cancel">取消</button>`:list().length?
+    `<button data-action="completed" class="done-toggle row" aria-expanded="${expandedDone}" ${!done.length?'disabled':''}>
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke-width="2.4">
+        <circle cx="10" cy="10" r="7.5" stroke="#dce0eb"/>
+        <circle cx="10" cy="10" r="7.5" stroke="currentColor" pathLength="100" stroke-dasharray="${100*done.length/list().length} 100" transform="rotate(-90 10 10)" stroke-linecap="round"/>
+      </svg> 已完成 ${done.length} / ${list().length} ${done.length?icon('down',14):''}</button>`:
+      `<button data-action="help" class="tip">${icon('pointer',15)} 查看操作提示</button>`;
+}
 function ruler(){
   const pct=n=>100*n/DAY;
   let html='<div class="r-track"></div>';
-  for(let n=0;n<=DAY;n+=15){
+  for(let n=0;n<=DAY;n+=30){
     const pos=`left:${pct(n)}%`;
     html+=`<i class="r-tick ${n%60?'short':''}" style="${pos}"></i>`;
-    if(n%60===0) html+=`<span class="line-time ${n%120?'ruler-odd':''} ${n%240?'ruler-minor':''}" style="${pos}">${pad(n/60)}</span>`;
+    if(n%180===0) html+=`<span class="line-time ${n%120?'ruler-odd':''} ${n%240?'ruler-minor':''}" style="${pos}">${pad(n/60)}</span>`;
   }
   const focus=next()?.id;
   for(const t of scheduled()){
     const cl=t.done||date<today||end(t)<=availableFrom()?'old':t.id===focus?'next':'';
-    html+=`<i class="r-item ${cl}" style="left:${pct(t.start)}%;width:${pct(t.mins)}%" title="${esc(t.title)}　${spanOf(t)}"></i>`;
+    html+=`<i class="r-item tint${t.tint} ${cl}" style="left:${pct(t.start)}%;width:${pct(t.mins)}%" title="${esc(t.title)}　${spanOf(t)}"></i>`;
   }
   $('ruler').innerHTML=html+'<div class="r-window" id="rWindow"></div>'+
     (date===today?`<i class="needle" style="left:${pct(now)}%"></i>`:'');
 }
 function span(){ return ($('timeline').clientHeight-40)/ppm; }
 function onScroll(){
-  if(miniView()||!ready) return;
+  if(miniView()||overview||!ready) return;
   const el=$('rWindow');
   if(!el) return;
   top=$('timeline').scrollTop/ppm;
@@ -342,64 +375,68 @@ function onScroll(){
   el.style.width=100*len/DAY+'%';
   $('ruler').setAttribute('aria-valuenow',Math.round(top));
   $('ruler').setAttribute('aria-valuemin',0);
-  $('ruler').setAttribute('aria-valuemax',Math.ceil(DAY-len));
+  $('ruler').setAttribute('aria-valuemax',Math.max(0,Math.ceil(DAY-len)));
   $('ruler').setAttribute('aria-valuetext',range(Math.round(top),Math.round(top+len)));
   placeHints();
 }
 function bringIntoView(start,mins){
-  if(mode||start<top||start+mins>top+span()) top=Math.max(0,start-30);
+  if(mode||overview||start<top||start+mins>top+span()) top=Math.max(0,start-30);
 }
 const y=s=>20+s*ppm;
 const height=m=>Math.max(1,m*ppm-2*space(m));
 const space=m=>m*ppm>20 ? 2 : m*ppm>9 ? 1 : 0;
 const pos=(s,m)=>`top:${y(s)+space(m)}px;height:${height(m)}px`;
+
 function entry(t,focus){
   const passed=end(t)<=availableFrom()||date<today;
   const h=height(t.mins);
-  const classes=['event','tint'+t.tint,t.done?'complete':'',passed||t.done?'past':t.id===focus?'is-next':'',h<24?'micro':'',h<16?'sliver':''];
-  const extra=t.actual?`实际 ${spanOf(t.actual)}`:t.done?'已完成':passed?'未完成':'';
-  const meta=h>=58&&extra?`<div class="event-meta mono cut">${extra}</div>`:'';
+  const current=date===today&&!passed&&t.start<=now&&!t.done;
+  const cl=['event','tint'+t.tint,t.done?'complete':'',passed||t.done?'past':current?'live':t.id===focus?'is-next':'',
+    h<49?'condensed':'',h<29?'micro':'',h<16?'sliver':'',highlighted===t.id?'arrived':''];
+  const extra=t.actual?'实际 '+spanOf(t.actual):t.done?'已完成':passed?'未完成':current?'进行中':'';
   const name=esc(t.title),attr=`data-id="${t.id}"`;
-  return `<div class="${classes.join(' ')}" data-item="${t.id}" tabindex="0" role="button"
+  const meta=`<div class="event-meta cut"><span class="event-note">${extra||shortLen(t.mins)}</span><time>${spanOf(t)}</time></div>`;
+  return `<div class="${cl.join(' ')}" data-item="${t.id}" tabindex="0" role="button"
     aria-label="${name}　${spanOf(t)}　${extra}" title="${name}　${spanOf(t)}　${extra}" style="${pos(t.start,t.mins)}">
-    <span class="symbol">${icon(t.done?'done':t.kind,19)}</span>
-    <div class="past-stack grow"><div class="event-title cut">${name}</div>${meta}</div>
-    <div class="row ops">
-      ${btn('done',t.done?'标为未完成':'标为完成',t.done?'circle':'done',attr,17)}
-      ${btn('back','放回待安排','back',attr,16)}${btn('edit','编辑事项','pen',attr,16)}
+    <div class="event-body row">
+      ${btn('done',t.done?'标为未完成':'标为完成',t.done?'check':'circle',attr,21,'complete-btn')}
+      <div class="event-copy grow"><div class="event-title cut">${name}</div>${meta}</div>
+      <div class="row ops">
+      ${btn('pick','找空档重排','replace',attr,17)}
+      ${btn('menu','更多操作','more',attr,18)}
+      </div>
+      <span class="symbol">${icon(t.kind,18,1.75)}</span>
     </div>
-    <div class="event-time mono">${spanOf(t)}</div>
-    ${h>=22?'<div class="resize-handle" title="拖动调整时长 · 按 Alt 精确到分钟"></div>':''}
+    ${h>=20?'<div class="resize-handle" title="拖动调整时长 · 按 Alt 精确到分钟"></div>':''}
   </div>`;
 }
 function ghost(t,s,e){
-  const remaining=e-s-t.mins;
-  return `<span class="candidate ${height(t.mins)<24?'short':''}" style="top:0;height:${height(t.mins)}px">
-    ${icon(t.kind)}<span class="grow cut">${esc(t.title)}</span><span class="mono placement">${range(s,s+t.mins)}</span>
-    ${remaining>0?`<span class="remaining">余 ${lengthOf(remaining)}</span>`:''}</span>`;
+  return `<span class="candidate tint${t.tint} ${height(t.mins)<24?'short':''}" style="top:0;height:${height(t.mins)}px">
+    ${icon(t.kind,18)}<span class="grow cut">${esc(t.title)}</span><span class="mono placement">${range(s,s+t.mins)}</span>
+    <span class="remaining">${e-s===t.mins?'正好':'余 '+brief(e-s-t.mins)}</span></span>`;
 }
 function gapBlock([a,b],picked){
-  const len=b-a, ok=!picked||fits(picked,[a,b]);
+  const len=b-a,ok=!picked||fits(picked,[a,b]);
   const state=picked?(ok?'can':'cant'):filter&&filter[0]>=a&&filter[0]<b?'active':'';
-  const past=date===today&&b<=now;
+  const past=date===today&&b<=now||date<today;
   let body='';
-  if(picked&&ok) body=ghost(picked,a,b);
-  else if(height(len)>=21) body=`<span class="slot-label">
-      ${picked?icon('clock',16):`<i class="plus">${icon('plus',14)}</i>`}
-      <b>${past?'补记事项':`空闲 ${lengthOf(len)}`}</b>
-      ${picked?`<span>还差 ${lengthOf(picked.mins-len)}</span>`:`<span class="range mono">${range(a,b)}</span>`}
+  if(picked&&ok)body=ghost(picked,a,b)+`<span class="alt-slot">${icon('plus',16)}可排入 · ${shortLen(len)} 空档</span>`;
+  else if(height(len)>=17)body=`<span class="slot-label">
+    ${picked?icon('clock',15):icon('plus',15,2)}
+    <b>${past?'补记事项':`空闲 ${shortLen(len)}`}</b>
+    ${picked?`<span>还差 ${shortLen(picked.mins-len)}</span>`:`<span class="range mono">${range(a,b)}</span>`}
     </span>`;
-  return `<button class="clear ${state} ${past?'elapsed':''}" data-gap="${a}" data-end="${b}"
-    aria-label="${range(a,b)} 空闲 ${lengthOf(len)}" style="${pos(a,len)}">${body}</button>`;
+  return `<button class="clear ${state} ${past?'elapsed':''} ${len>120?'long':''}" data-gap="${a}" data-end="${b}"
+      aria-label="${range(a,b)} 空闲 ${lengthOf(len)}" style="${pos(a,len)}">${body}</button>`;
 }
 function track(){
   if(miniView()) return;
   const tl=$('timeline'),saved=top;
-  ppm=Math.max(1.85,(tl.clientHeight-40)/240)*zoom;
+  ppm=clamp(1.8,2.6,(tl.clientHeight-40)/300)*zoom;
   let html='<div class="axis"></div>';
-  for(let t=0;t<=DAY;t+=5){
+  for(let t=0;t<=DAY;t+=15){
     const cl=t%60===0?'hour':t%30===0?'half':t%15===0?'quarter':'';
-    const label=t%30===0&&(date!==today||Math.abs(t-now)*ppm>=22)?`<span class="hr-text">${fmt(t)}</span>`:'';
+    const label=(t%60===0||ppm>=1.55&&t%30===0)&&(date!==today||Math.abs(t-now)*ppm>=22)?`<span class="hr-text">${fmt(t)}</span>`:'';
     html+=`<div class="tick ${cl}" style="top:${y(t)}px">${label}</div>`;
   }
   const focus=next()?.id,p=item(selected);
@@ -410,7 +447,7 @@ function track(){
       if(b>now) html+=gapBlock([now,b],p);
     }else html+=gapBlock([a,b],p);
   }
-  if(date===today) html+=`<div class="nowline" style="top:${y(now)}px"><span class="now-tag mono">${fmt(now)}</span></div>`;
+  if(date===today) html+=`<div class="nowline ${scheduled().some(t=>t.start<now&&end(t)>now&&t!==p)?'over-event':''}" style="top:${y(now)}px"><span class="now-tag mono">${fmt(now)}</span></div>`;
   $('track').style.height=DAY*ppm+40+'px';
   $('track').innerHTML=html;
   tl.scrollTop=saved*ppm;
@@ -438,7 +475,7 @@ function placeHints(){
     const candidate=el.querySelector('.candidate');
     const label=el.querySelector('.slot-label');
     if(candidate&&p){
-      const s=clamp(a,b-p.mins,Math.ceil(first/5)*5);
+      const s=clamp(a,b-p.mins,activeSlot!=null&&activeSlot>=first&&activeSlot+p.mins<=b?activeSlot:Math.ceil(first/5)*5);
       positionGhost(el,s);
     }else if(label){
       const offset=Math.min((last-first)*ppm/2,41);
@@ -451,9 +488,81 @@ function positionGhost(zone,s){
   if(!candidate||!t) return;
   candidate.style.top=(s-Number(zone.dataset.gap))*ppm+'px';
   candidate.querySelector('.placement').textContent=range(s,s+t.mins);
+  candidate.querySelector('.remaining').textContent=(+zone.dataset.end)-s-t.mins>0?'余 '+brief((+zone.dataset.end)-s-t.mins):'正好';
   zone.dataset.preview=s;
+  const key=activeSlot;
+  zone.classList.toggle('primary-option',key!=null&&key>=+zone.dataset.gap&&key+t.mins<=+zone.dataset.end);
+  const alt=zone.querySelector('.alt-slot');
+  if(alt)alt.style.top=clamp(0,Math.max(0,zone.offsetHeight-26),(s-Number(zone.dataset.gap))*ppm+Math.min(23,height(t.mins)*.5)-12)+'px';
 }
 
+
+
+
+// The full-day view uses real interval endpoints, but gives even a
+// one-minute appointment a complete row. Never infer a time from row height.
+function outline(reset=false){
+  const el=$('outline'),old=el.scrollTop,events=scheduled(),p=item(selected);
+  const rows=[];
+  const attr=t=>`data-id="${t.id}"`;
+  const bar=`<i class="rail"></i>`;
+  function opening(a,b,past=false){
+    if(b<=a)return;
+    const fitsHere=p&&!past&&b-a>=p.mins;
+    const daylight=!past&&date!==today&&a===0&&b>=480+(p?.mins??30)?480:a;
+    const choice=p&&fitsHere&&activeSlot!=null&&activeSlot>=a&&activeSlot+p.mins<=b?activeSlot:daylight;
+    const label=p?past?'已过去':fitsHere?`可排 ${range(choice,choice+p.mins)}`:`还差 ${shortLen(p.mins-(b-a))}`:`空闲 ${shortLen(b-a)}`;
+    const current=date===today&&a===now;
+    if(past&&a===0&&b!==DAY&&!current)return;
+    rows.push(`<button class="opening ${past?'old':''} ${current?'is-now':''} ${p?(fitsHere?'can':'cant'):''}"
+        data-gap="${a}" data-end="${b}" data-outline="${choice}" title="${range(a,b)}">
+        <time>${fmt(a)}</time>${bar}<span class="station">${icon('plus',15)}</span>
+        <span class="cut">${label}</span>${p&&fitsHere?`<span class="op-left">${b-a===p.mins?'正好':'可用 '+shortLen(b-a)}</span>`:''}
+      </button>`);
+  }
+  function free(a,b){
+    if(date===today&&a<now){
+      opening(a,Math.min(b,now),true);
+      if(b>now)opening(now,b);
+    }else opening(a,b);
+  }
+  let cursor=0;
+  for(const t of events){
+    if(p&&p.id===t.id)continue;
+    free(cursor,t.start);
+    const ended=date<today||date===today&&end(t)<=now;
+    const current=date===today&&t.start<=now&&end(t)>now&&!t.done;
+    const title=esc(t.title),past=t.done||ended,extra=t.actual?'实际 '+spanOf(t.actual):current?'还剩 '+shortLen(end(t)-now):past?(t.done?'已完成':'未完成'):shortLen(t.mins);
+    rows.push(`<div tabindex="0" role="button" data-item="${t.id}" title="${title}　${spanOf(t)}" class="agenda-entry tint${t.tint} ${past?'past':''} ${current?'is-now':''} ${t.done?'complete':''} ${t.id===highlighted?'arrived':''}">
+        <time>${fmt(t.start)}<span>${fmt(end(t))}</span></time>${bar}
+        <span class="station">${icon(t.kind,21)}</span>
+        <div class="grow">
+          <div class="event-title cut">${title}</div>
+          <small>${extra}${t.original&&spanOf(t.original)!==spanOf(t)?'　原定 '+spanOf(t.original):''}</small>
+        </div>
+        <div class="row ops">${btn('pick','找空档重排','replace',attr(t),18)}${btn('menu','更多操作','more',attr(t),19)}</div>
+        ${btn('done',t.done?'标为未完成':'标为完成',t.done?'check':'circle',attr(t),22,'complete-btn')}
+      </div>`);
+    cursor=end(t);
+  }
+  free(cursor,DAY);
+  el.innerHTML=rows.join('');
+  if(!events.length&&!p){
+    el.innerHTML=`<div class="day-start"><i>${icon('calendar',32,1.45)}</i>
+      <h2>${shortDay(date)}还没有安排</h2>
+      <p>${queue().length?'从待安排里挑一件事，或新建日程。':'先记下一件想做的事。'}</p>
+      <div class="row">${btn('voice','语音记事 · V','mic','',19,'voice-btn')}<button class="action" data-action="new">${icon('plus',17)} 新建日程</button></div></div>`;
+  }
+  el.scrollTop=reset?0:old;
+  if(reset)el.querySelector('.arrived,.opening.can,.is-now')?.scrollIntoView({block:'nearest'});
+}
+function rememberView(){
+  kit.setView(Math.round(zoom*100),overview).catch(()=>toast('未能记住视图偏好'));
+}
+function switchView(value){
+  if(mode||value===overview)return;
+  overview=value;resetHover();paint(true);rememberView();
+}
 
 function small(reset=false){
   const q=displayedQueue(),from=availableFrom(),focus=next()?.id;
@@ -464,64 +573,103 @@ function small(reset=false){
     const title=t?esc(t.title):'空闲';
     const label=t?`data-action="edit" data-id="${t.id}"`:`data-action="mini-filter" data-id="${a}" data-end="${b}"`;
     const form=!t?'open':t.done?'complete':t.id===focus?'next':'';
-    const glyph=t?t.done?'done':t.kind:'plus';
-    return `<div class="mini-row ${current?'is-now':''}"><div class="mini-start">${fmt(a)}</div>
-      <button class="mini-slot ${form}" ${label} title="${title}　${range(a,b)}">${icon(glyph,16)}
-      <b class="cut">${title}</b><small>${lengthOf(b-a)}</small></button></div>`;
+    return `<div class="mini-row ${current?'is-now':''} tint${t?.tint??1}">
+      <div class="mini-start">${fmt(a)}</div>
+      <div class="mini-slot row ${form}">
+        <button class="row mini-title" ${label} title="${title}　${range(a,b)}">${icon(t?t.kind:'plus',16)}
+        <b class="cut grow">${title}</b><small>${brief(b-a)}</small></button>
+        ${t?btn('done',t.done?'标为未完成':'标为完成',t.done?'done':'circle',`data-id="${t.id}"`,17):''}
+      </div></div>`;
   }
   if(tab==='agenda'){
     let time=from;
     for(const t of scheduled()){
-      if(end(t)<=from) continue;
-      if(t.start>time) rows+=slot(time,t.start,null);
+      if(end(t)<=from)continue;
+      if(t.start>time)rows+=slot(time,t.start,null);
       rows+=slot(t.start,end(t),t);
       time=end(t);
     }
-    if(time<DAY) rows+=slot(time,DAY,null);
-    if(!scheduled().length) rows+=blank();
+    if(time<DAY)rows+=slot(time,DAY,null);
+    if(!scheduled().length)rows+=`<button class="mini-new" data-action="new">${icon('plus',17)} 新建事项</button>`;
   }else{
     rows=q.length?q.map(t=>taskRow(t,true)).join(''):blank();
-    if(filter) rows=`<button class="mini-filter" data-action="mini-tasks" title="显示所有待安排事项">${range(...filter)}${icon('close',15)}</button>`+rows;
+    if(filter)rows=`<button class="mini-filter" data-action="mini-tasks" title="显示所有待安排事项">${range(...filter)}${icon('close',15)}</button>`+rows;
+    if(!filter)rows+=list().filter(t=>t.done&&t.start==null).map(t=>taskRow(t,true)).join('');
   }
-  $('mini').innerHTML=`<header class="small-head row">${dateTitle(true)}${nav()}<div class="row">${viewButtons(true)}</div></header>
+  $('mini').innerHTML=`<header class="small-head row">${dateTitle()}${nav()}<div class="row">${viewButtons(true)}</div></header>
     ${clock()}
-    <div class="mini-tabs">
+    <div class="mini-tabs row">
     <button data-action="mini-agenda" class="${tab==='agenda'?'chosen':''}">${date===today?'接下来':'日程'}</button>
     <button data-action="mini-tasks" class="${tab==='tasks'?'chosen':''}">待安排 <span class="count">${q.length}</span></button>
-    <div class="tools">${undoTools()}${btn('new','新建事项','plus')}</div></div>
-    <div class="mini-list">${rows}</div>`;
-  if(!reset) $('mini').querySelector('.mini-list').scrollTop=distance;
+    <div class="row tools">${undoTools()}${btn('search','搜索','search','',17)}</div></div>
+    <div class="mini-list">${rows}</div>
+    ${composer()}`;
+  if(!reset)$('mini').querySelector('.mini-list').scrollTop=distance;
 }
 function paint(reset=false){
   document.documentElement.dataset.dateKey=date;
-  if(mode) small(reset);
-  else {header();drawer();ruler();track();}
-  rotateClock(new Date());
+  resetHover();
+  const focused=document.activeElement;
+  const old=focused?.closest('[data-item]')?.dataset.item;
+  const a=focused?.dataset.action;
+  const qpos=$('tasks').scrollTop;
+  if(mode){
+    $('watch').replaceChildren();
+    small(reset);
+  }else{
+    $('mini').replaceChildren();
+    $('timeline').hidden=overview;$('outline').hidden=!overview;
+    document.body.classList.toggle('in-outline',overview);
+    header();drawer();
+    if(overview)outline(reset);else {ruler();track();}
+    $('tasks').scrollTop=reset?0:qpos;
+  }
+  if(!focused?.isConnected&&!reset&&!$('modal').open&&document.body.matches(':not(.dragging)')){
+    const rec=old?document.querySelector(`[data-item="${old}"]`):mode?$('mini'):$('toolbar');
+    if(a&&rec)rec.querySelector(`[data-action="${a}"]`)?.focus({preventScroll:true});
+    else if(old)rec?.focus({preventScroll:true});
+  }
 }
 function pick(t){
-  if(!t) return;
-  if(t.done) return edit(t);
-  if(filter&&t.start==null) return assign(t,filter[0]);
+  if(!t)return;
+  if(t.done)return edit(t);
+  if(filter&&t.start==null)return assign(t,filter[0]);
+  if(mode)return handleQuick(t);
   filter=null;
   selected=selected===t.id?null:t.id;
   if(selected){
-    const fitsHere=gaps(t.id).filter(g=>fits(t,g));
-    if(!fitsHere.length){selected=null;return toast('没有足够长的空档，可编辑事项调整时长')}
-    if(!fitsHere.some(([s,e])=>e>top&&s<top+span())) top=Math.max(0,fitsHere[0][0]-30);
+    const slots=suggestionsFor(t),s=slots[0]?.start;activeSlot=s??null;
+    if(!overview&&s!=null&&(s<top||s+t.mins>top+span()))top=Math.max(0,s-45);
   }
-  paint();
+  paint(true);
+}
+function handleQuick(t){
+  const s=filter?.[0]??suggestionsFor(t)[0]?.start;
+  if(!t.done&&s!=null)return assign(t,s);
+  edit(t);
 }
 function chooseGap(a,b){
   if(filter&&filter[0]===a&&filter[1]===b){clear();paint();return;}
-  const choices=queue().filter(t=>!t.done&&fits(t,[a,b]));
-  if(!choices.length) return edit(null,a,b);
+  if(!queue().some(t=>fits(t,[a,b])))return edit(null,a,b);
   filter=[a,b];tab='tasks';paint(true);$('tasks').scrollTop=0;
 }
-function openDialog(markup){
-  clearToast();
+function openDialog(markup,cl=''){
+  hideMenu();clearToast();
+  $('modal').className=cl;
   $('modal').innerHTML=markup;
-  if(!$('modal').open) $('modal').showModal();
+  if(!$('modal').open)$('modal').showModal();
+  $('modal').scrollTop=0;
 }
+function closeModal(){
+  cancelVoice();
+  if($('modal').open)$('modal').close();
+  $('modal').replaceChildren();
+}
+$('modal').addEventListener('cancel',e=>{
+  e.preventDefault();if(saving)return;
+  if(liveVoice!=null&&$('editor')){cancelVoice();voiceState('idle');return;}
+  closeModal();
+});
 function calendar(month=date){
   const dt=parseDay(month), pickedDay=dt.getDate();
   dt.setDate(1);
@@ -532,7 +680,7 @@ function calendar(month=date){
   for(let i=0;i<first;i++) blanks+='<span></span>';
   for(let n=1;n<=last;n++){
     const key=y+'-'+pad(m)+'-'+pad(n);
-    const classes=[date===key?'on':'',key===today?'today-date':''];
+    const classes=[kit.read(key).length?'has-items':'',date===key?'on':'',key===today?'today-date':''];
     days+=`<button class="${classes.join(' ')}" data-action="date" data-key="${key}" aria-label="${key}" aria-pressed="${date===key}">${n}</button>`;
   }
   openDialog(`<div class="modal cal-modal">
@@ -543,7 +691,7 @@ function calendar(month=date){
     <div class="month-grid">${Array.from('一二三四五六日').map(n=>'<span>'+n+'</span>').join('')}${blanks}${days}</div>
     <form class="row spread jump"><input aria-label="输入日期" min="${firstDate}" max="${lastDate}" type="date"
       value="${y}-${pad(m)}-${pad(Math.min(pickedDay,last))}" required><button class="action">前往</button></form>
-    </div>`);
+    </div>`,'date-dialog');
   $('modal').querySelector('form').onsubmit=e=>{e.preventDefault();goDay(e.target.elements[0].value)};
 }
 function readTime(v){
@@ -560,139 +708,524 @@ const suggestions=[
   [/运动|散步|锻炼|健身|跑步|游泳|骑车|瑜伽/,'weight',2],
   [/快递|取件|采购|买菜/,'package',2], [/文件|资料|归档/,'folder',1]
 ];
-function edit(t=null,s=null,b=DAY){
-  const fields=t || {title:'',mins:Math.min(30,b-(s??0)),start:s,done:false,kind:'list',tint:1};
+
+function guessKind(title){
+  const hint=suggestions.find(([pattern])=>pattern.test(title));
+  return {kind:hint?.[1]||'list',tint:hint?.[2]||1};
+}
+function search(){
+  openDialog(`<div class="modal search-panel">
+    <div class="row spread"><h2 id="formTitle">搜索日程</h2>${btn('close','关闭','close')}</div>
+    <label class="search-field row">${icon('search',19)}<input id="query" placeholder="输入事项名称或日期" autocomplete="off" autofocus maxlength="120"></label>
+    <div id="results"></div></div>`,'search-dialog');
+  const input=$('query'),keys=kit.keys().sort((a,b)=>Math.abs(parseDay(a)-parseDay(date))-Math.abs(parseDay(b)-parseDay(date)));
+  function show(){
+    const term=input.value.trim().toLowerCase();
+    const entries=[];
+    for(const key of keys){
+      for(const v of kit.read(key)){
+        if(term&&!v.title.toLowerCase().includes(term)&&!key.includes(term)&&!labelDay(key).includes(term))continue;
+        entries.push(`<button data-action="result" data-id="${v.id}" data-key="${key}" class="result row tint${v.tint}">
+          ${icon(v.done?'done':v.kind,17)}
+          <span class="grow cut">${esc(v.title)}</span>
+          <small>${parseDay(key).getFullYear()!==clockDate.getFullYear()?key:shortDay(key)}　${v.start==null?'待安排':fmt(v.start)}</small></button>`);
+        if(entries.length>=50)break;
+      }
+      if(entries.length>=50)break;
+    }
+    $('results').innerHTML=entries.join('')||`<p>${term?'找不到相符的事项':'还没有日程'}</p>`;
+  }
+  input.oninput=show;show();input.focus();
+  $('modal').onkeydown=e=>{
+    if(!$('query')||e.isComposing)return;
+    if(e.key==='Enter'&&document.activeElement===input){e.preventDefault();$('results').querySelector('button')?.click();}
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault();
+      const items=[input,...document.querySelectorAll('#results button')];
+      items[clamp(0,items.length-1,items.indexOf(document.activeElement)+(e.key==='ArrowUp'?-1:1))].focus();
+    }
+  };
+}
+
+function cancelVoice(){
+  if(liveVoice==null)return;
+  const id=liveVoice;
+  liveVoice=null;
+  kit.voice('cancel',id).catch(()=>{});
+}
+function voiceState(phase,message=''){
+  const f=$('capture'),editor=$('editor');
+  const recording=['opening','listening','decoding','stopping'].includes(phase);
+  if(editor){
+    const form=editor.elements;
+    editor.dataset.phase=phase;
+    $('dictating').hidden=!recording;
+    $('dictateStatus').textContent=({listening:'正在听事项名称',opening:'正在打开麦克风…',decoding:'本机识别中…',stopping:'正在结束…'})[phase]||'';
+    $('dictateStop').disabled=phase!=='listening';
+    $('editBody').inert=recording;
+    editor.querySelector('.ops-row').inert=recording;
+    editor.querySelector('[data-action=voice]').disabled=recording;
+    if(!recording){
+      editor.oninput();
+      if(message)$('error').textContent=message;
+      form.title.focus();
+    }
+    return;
+  }
+  if(!f)return;
+  f.dataset.phase=phase;
+  $('voiceDisplay').hidden=!recording;
+  $('textArea').hidden=recording;
+  $('preview').hidden=recording;
+  $('submitCapture').hidden=recording;
+  $('error').textContent=message;
+  const labels={opening:'正在打开麦克风…',listening:'正在听',decoding:'正在本机识别…',stopping:'正在结束录音…'};
+  $('listening').textContent=labels[phase]||'';
+  $('stopVoice').disabled=phase!=='listening';
+  if(recording)$('stopVoice').focus();
+  else{
+    f.refresh();
+    $('sentence').focus();
+    $('sentence').setSelectionRange($('sentence').value.length,$('sentence').value.length);
+    if(message)$('error').textContent=message;
+  }
+}
+function listen(){
+  if(liveVoice!=null||(!$('capture')&&!$('editor')))return;
+  $('capture')?.resetClock();
+  if($('editor'))$('editor').style.setProperty('--meter',0);
+  const session=liveVoice=++voiceSession;
+  for(const bar of $('wave')?.children||[])bar.style.removeProperty('--level');
+  voiceState('opening');
+  kit.voice('start',session).catch(e=>{
+    if(session!==liveVoice)return;
+    liveVoice=null;
+    voiceState('error',e.message||'无法使用麦克风，请检查权限。');
+  });
+}
+function stopVoice(){
+  if(liveVoice==null)return;
+  voiceState('stopping');
+  const active=liveVoice;
+  kit.voice('stop',active).catch(()=>{
+    if(active!==liveVoice)return;
+    cancelVoice();voiceState('error','请重试录音，或用键盘输入。');
+  });
+}
+window.addEventListener('shixi:voice',({detail:m})=>{
+  if(liveVoice!==m.session||(!$('capture')&&!$('editor'))||!$('modal').open)return;
+  switch(m.phase){
+    case 'volume':{
+      if($('editor')){$('editor').style.setProperty('--meter',m.level/100);return;}
+      const bars=$('wave').children;
+      for(let n=0;n<bars.length-1;n++)bars[n].style.setProperty('--level',bars[n+1].style.getPropertyValue('--level')||0);
+      bars[bars.length-1].style.setProperty('--level',Math.min(1,m.level/80));
+      break;
+    }
+    case 'listening':case 'decoding':voiceState(m.phase);break;
+    case 'error':liveVoice=null;voiceState('error',m.text);break;
+    case 'result':{
+      liveVoice=null;
+      if($('editor')){
+        const input=$('editor').elements.title;
+        const words=m.text.trim();
+        if(words.length>120)return voiceState('error','名称超过 120 个字，请再说短一些。');
+        $('restoreTitle').hidden=!input.value;
+        $('restoreTitle').dataset.prior=input.value;
+        input.value=words;input.dispatchEvent(new Event('input',{bubbles:true}));
+        voiceState('result');return;
+      }
+      const f=$('capture');
+      if($('sentence').value.trim())f.prior=$('sentence').value;
+      $('sentence').value=m.text;
+      f.resetOverride();
+      voiceState('result');
+      break;
+    }
+  }
+});
+function proposed(day,start,mins,except=null){
+  if(start==null)return {problem:'',slot:null};
+  const collision=S.clash(kit.read(day),start,mins,except);
+  const problem=start+mins>DAY?'结束时间超过了午夜':collision?`与「${collision.title}」的 ${spanOf(collision)} 冲突`:'';
+  const slot=problem?S.slots(kit.read(day),mins,Math.max(start,day===today?now:0),except)[0]:null;
+  return {problem,slot};
+}
+function capture(voice=false,raw=''){
+  let day,minute,baseDate,override;
+  const initial=filter;
+  openDialog(`<form class="modal capture" id="capture" data-phase="idle">
+    <div class="row spread"><h2 id="formTitle">快速记录</h2>${btn('close','关闭','close')}</div>
+    <div id="voiceDisplay" hidden>
+      <strong id="listening" aria-live="polite"></strong>
+      <div id="wave" aria-hidden="true">${'<i></i>'.repeat(37)}</div>
+      <p>说完停顿一下，或点下方按钮结束</p>
+      <button type="button" id="stopVoice" data-action="voice-stop" aria-label="结束录音"><i></i></button>
+      <small>本机识别 · 不保存录音</small>
+    </div>
+    <div id="textArea">
+      <label class="sentence-wrap">
+        <textarea aria-label="一句话记录日程" id="sentence" autocomplete="off" placeholder="明天下午三点半开会，45 分钟" rows="2" maxlength="600" autofocus>${esc(raw)}</textarea>
+        ${btn('voice','开始语音记事','mic','',20,'voice-btn')}
+      </label>
+      <div class="recall row" hidden><button type="button" class="quiet" id="revert">恢复上次输入</button></div>
+    </div>
+    <div id="preview" aria-live="polite"></div>
+    <div id="error" role="alert"></div>
+    <div class="row ops-row" id="submitCapture">
+      <button type="button" class="quiet" id="details">${icon('settings',16)}调整详情</button>
+      <button class="action save" type="submit">添加</button>
+    </div></form>`,'quick-dialog');
+  const f=$('capture'),sentence=$('sentence');
+  let draft=null;
+  function refresh(){
+    const value=sentence.value.trim();
+    f.toggleAttribute('data-dirty',!!value);
+    $('revert').parentNode.hidden=!f.prior;
+    const save=f.querySelector('.save');
+    save.disabled=!value;
+    $('error').textContent='';
+    if(!value){
+      $('preview').innerHTML=`<div class="empty-preview">${initial?'将放入 '+range(...initial):'只写事项名称，就会放入「待安排」'}</div>`;
+      draft=null;return;
+    }
+    draft=window.interpretPlan(value,{today:day,date:baseDate,now:minute});
+    if(initial&&!draft.hasDate&&!draft.hasTime&&!draft.warning){
+      draft.start=initial[0];
+      if(!draft.hasDuration)draft.mins=Math.min(30,initial[1]-initial[0]);
+    }
+    const prior=draft.start;
+    const ambiguous=draft.ambiguousClock&&prior!=null&&prior+720+draft.mins<=DAY;
+    const chooseClock=ambiguous&&override===undefined;
+    if(override!==undefined)draft.start=override;
+    const {title,date:key,start,mins,warning}=draft;
+    const {problem,slot}=chooseClock?{}:proposed(key,start,mins);
+    const {kind,tint}=guessKind(title);
+    const noTitle=!title.trim()||title.length>120;
+    const when=chooseClock?'选择开始时间':start==null?'待安排':range(start,start+mins);
+    const fullDate=key.slice(0,4)!==day.slice(0,4)?key:labelDay(key);
+    $('preview').innerHTML=`<button type="button" id="draft" class="draft row tint${tint}" title="修改事项、日期和时间">
+      <i>${icon(kind,20)}</i>
+      <div class="grow"><b class="cut">${esc(title||'请补充事项名称')}</b>
+      <small>${fullDate}　${when} · ${shortLen(mins)}</small></div>${icon('next',16)}</button>`+
+      (chooseClock?`<div class="clock-options" role="group" aria-label="请选择开始时间">
+       <button type="button" id="earlier">${fmt(prior)}</button>
+       <button type="button" id="later">${fmt(prior+720)}</button>
+       <button type="button" id="park">先不排时间</button></div>`:
+        ambiguous?'<div class="changed-clock row"><span>已确认开始时间</span><button class="quiet" type="button" id="resetSlot">重新选择</button></div>':
+        override!==undefined?`<div class="changed-clock row"><span>原定 ${fmt(prior)}　→　${override==null?'改为待安排':'已改到 '+fmt(override)}</span><button class="quiet" type="button" id="resetSlot">撤销</button></div>`:'')+
+      (warning&&!ambiguous?`<p class="warning">${esc(warning)}</p>`:'')+
+      (problem?`<div class="conflict"><p>${esc(problem)}</p><div class="row">
+       ${slot?`<button type="button" id="swap">改到 ${range(slot.start,slot.end)}</button>`:''}
+       <button type="button" id="park">先不排时间</button></div></div>`:'');
+    if(chooseClock){
+      $('earlier').onclick=()=>{override=prior;refresh()};
+      $('later').onclick=()=>{override=prior+720;refresh()};
+    }
+    if(ambiguous&&override===null)$('resetSlot').previousElementSibling.textContent='暂不安排时间';
+    if($('resetSlot'))$('resetSlot').onclick=()=>{override=undefined;refresh();};
+    if($('park'))$('park').onclick=()=>{override=null;refresh()};
+    if($('swap'))$('swap').onclick=()=>{override=slot.start;refresh()};
+    $('draft').onclick=()=>$('details').click();
+    if(title.length>120)$('error').textContent='名称超过 120 个字符，请精简后添加。';
+    save.disabled=noTitle||!!problem||!!chooseClock;
+    save.textContent=start==null?'加入待安排':override!==undefined?'添加到 '+fmt(start):'添加日程';
+  }
+  f.refresh=refresh;
+  f.resetClock=()=>{const d=new Date();day=dayKey(d);minute=minutes(d);baseDate=date===today?day:date;};
+  f.resetOverride=()=>{override=undefined;};
+  f.resetClock();
+  $('revert').onclick=()=>{sentence.value=f.prior;f.prior=null;override=undefined;refresh();};
+  sentence.oninput=()=>{f.resetClock();override=undefined;refresh()};
+  sentence.onkeydown=e=>{
+    if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){
+      e.preventDefault();
+      if(!e.repeat&&!f.querySelector('.save').disabled)f.requestSubmit();
+    }
+  };
+  $('details').onclick=()=>edit(null,null,DAY,{...draft,
+    start:draft?.ambiguousClock&&override===undefined?null:draft?.start,raw:sentence.value});
+  f.onsubmit=e=>{
+    e.preventDefault();
+    if(!draft||liveVoice!=null||f.querySelector('.save').disabled||saving)return;
+    const {title,date:key,start,mins}=draft;
+    if(!validKey(key)||!title.trim()||proposed(key,start,mins).problem)return refresh();
+    const t={id:createId(key),title:title.trim(),start,mins,...guessKind(title),done:false};
+    commit(S.insert(kit.read(key),t),labelDay(key)+(start==null?' · 已加入待安排':' · '+spanOf(t)),
+      {date:key,tab:start==null?'tasks':'agenda',at:start,mins,id:t.id});
+  };
+  refresh();
+  if(voice)listen();else sentence.focus();
+}
+
+function edit(t=null,s=null,b=DAY,draft=null){
+  const fields=t||{title:draft?.title||'',mins:draft?.mins??Math.min(30,b-(s??0)),
+    start:draft?.start??s,done:false,...guessKind(draft?.title||'')};
+  const day=draft?.date||date;
   const option=Object.entries(categories).map(([key,label])=>
     `<option value="${key}" ${fields.kind===key?'selected':''}>${label}</option>`).join('');
-  const swatches=['群青','青绿','藤紫'].map((name,k)=>
+  const swatches=['群青','松绿','藤紫'].map((name,k)=>
     `<label class="swatch tint${k+1}" title="${name}"><input name="tint" aria-label="${name}" type="radio" value="${k+1}" ${fields.tint===k+1?'checked':''}><i></i></label>`).join('');
   const time=fields.start==null?'':fmt(fields.start);
-  const previous=fields.original && (time===''||spanOf(fields.original)!==spanOf(fields));
-  clear();paint();
+  const previous=fields.original&&(time===''||spanOf(fields.original)!==spanOf(fields));
+  if(filter||selected){clear();paint();}
   openDialog(`<form class="modal" id="editor" data-id="${t?.id||''}">
-    <div class="row spread"><h2 id="formTitle">${t?'编辑事项':'新建事项'}</h2>
-      <span class="date-note">${date}</span>${btn('close','关闭','close')}</div>
-    <label class="title-label">事项名称<input name="title" type="text" placeholder="要安排什么？" value="${esc(fields.title)}" maxlength="120" autocomplete="off" required autofocus></label>
-    <div class="row timing">
-      <label>开始时间<input name="start" type="time" value="${time}" step="60"></label>
-      <label>时长（分钟）<input name="mins" type="number" required min="1" max="1440" step="1" value="${fields.mins}"></label>
-    </div>
-    <div class="row timing-note"><span class="readout" id="readout"></span>
-      <button type="button" data-action="unplan" class="subtle">暂不安排</button></div>
-    <div class="row details"><span id="cat-icon">${icon(fields.kind)}</span>
-      <select name="kind" aria-label="类别">${option}</select><div class="row palette">${swatches}</div>
+    <div class="row spread edit-top">
+      ${draft?.raw!==undefined?btn('to-sentence','返回原句','prev','',17):''}
+      <h2 id="formTitle">${t?'编辑事项':'新建事项'}</h2><span class="grow"></span>
+      ${btn('voice','听写事项名称，保留已选时间','mic','',18)}${btn('close','关闭','close')}</div>
+    <div id="dictating" class="row" hidden><span class="mic-level"></span><b id="dictateStatus" class="grow cut"></b>
+      <button id="dictateStop" type="button" class="quiet" data-action="voice-stop">结束</button>
+      <button type="button" class="quiet" data-action="voice-cancel">取消</button></div>
+    <section id="editBody">
+    <button class="quiet" id="restoreTitle" type="button" data-action="restore-title" hidden>恢复上一个名称</button>
+    <input class="title-input" aria-label="事项名称" name="title" type="text" placeholder="要安排什么？" value="${esc(fields.title)}" maxlength="120" autocomplete="off" required autofocus>
+    <div class="field-group">
+      <div class="row setting">${icon('calendar',17)}<label for="editDay">日期</label>
+      <input id="editDay" type="date" name="date" min="${firstDate}" max="${lastDate}" value="${day}" required></div>
+      <div class="row setting">${icon('clock',17)}<label for="editTime">开始时间</label>
+        <button type="button" data-action="unplan" class="quiet" id="parkTime">暂不安排</button>
+        <input id="editTime" name="start" aria-label="开始时间" type="time" value="${time}" step="60"></div>
+      <div class="row setting">${icon('timer',17)}<label for="editMins">时长</label>
+        <span class="readout cut" id="readout"></span><div class="unit row"><input id="editMins" name="mins" aria-label="时长（分钟）" type="number" required min="1" max="1440" step="1" value="${fields.mins}"><span>分钟</span></div></div>
+      <div class="duration-presets row">${[15,25,30,45,60,90].map(m=>`<button type="button" data-action="duration" data-mins="${m}">${m}</button>`).join('')}</div>
+      <div class="row setting category"><span id="cat-icon">${icon(fields.kind,17)}</span>
+        <select name="kind" aria-label="类别">${option}</select>
+        <div class="row palette">${swatches}</div>
+      </div>
     </div>
     ${previous?`<div class="original">最初计划　${spanOf(fields.original)}</div>`:''}
     <div class="row checks">
       <label><input type="checkbox" name="done" ${fields.done?'checked':''}>已完成</label>
       <label id="hasActual"><input type="checkbox" name="record" ${fields.actual?'checked':''}>记录实际时段</label>
+      <button type="button" class="quiet" id="finish-now" hidden>刚刚结束</button>
     </div>
     <div class="row timing" id="actual">
       <label>实际开始<input type="time" name="actualStart" value="${fields.actual?fmt(fields.actual.start):time}"></label>
       <label>实际时长（分钟）<input type="number" name="actualMins" min="1" max="1440" step="1" value="${fields.actual?.mins||fields.mins}"></label>
     </div>
-    <div class="form-error" role="alert" id="error"></div>
+    <div id="adjust-next" hidden>
+      <p id="delayed"></p>
+      <label><input type="checkbox" id="accept-move"><span id="rearrange"></span></label>
+    </div>
+    <div role="alert" id="error"></div><div id="repair" class="row"></div>
+    </section>
     <div class="row ops-row">
-      ${t?btn('remove','删除事项','trash',`data-id="${t.id}"`,17):''}
-      ${t?.start!=null?`<button type="button" class="subtle" data-id="${t.id}" data-action="back">放回待安排</button>`:''}
+      ${t?btn('remove','删除事项','trash',`data-id="${t.id}"`,17,'delete'):''}
+      ${t?.start!=null?`<button type="button" class="quiet" data-id="${t.id}" data-action="back">放回待安排</button>`:''}
       <button class="action save" type="submit">保存</button>
-    </div></form>`);
+    </div></form>`,'edit-dialog');
   const f=$('editor'),el=f.elements;
+  if(draft?.raw!==undefined)f.querySelector('[data-action="to-sentence"]').onclick=()=>capture(false,draft.raw);
+  let offer=null,signature='';
+  const accept=$('accept-move');
+  $('finish-now').onclick=()=>{
+    const d=new Date(),start=readTime(el.start.value);
+    if(dayKey(d)!==el.date.value||start==null||minutes(d)<=start){validate();return;}
+    el.done.checked=el.record.checked=true;
+    el.actualStart.value=el.start.value;
+    el.actualMins.value=minutes(d)-start;
+    validate();
+    if(offer)accept.focus();else el.actualMins.focus();
+    f.querySelector('.ops-row').scrollIntoView({block:'nearest'});
+  };
   function validate(){
-    const start=readTime(el.start.value),mins=el.mins.valueAsNumber;
+    const day=el.date.value, start=readTime(el.start.value),mins=el.mins.valueAsNumber;
     const record=el.done.checked&&el.record.checked;
     $('hasActual').hidden=!el.done.checked;
     $('actual').hidden=!record;
     el.actualStart.disabled=el.actualMins.disabled=!record;
     el.actualStart.required=el.actualMins.required=record;
-    $('cat-icon').innerHTML=icon(el.kind.value);
-    const unscheduled=start==null;
-    const clash=!unscheduled&&scheduled().find(v=>v.id!==t?.id && v.start<start+mins&&end(v)>start);
+    $('cat-icon').innerHTML=icon(el.kind.value,17);
     const valid=Number.isInteger(mins)&&mins>=1&&mins<=DAY;
     let error='';
-    if(!valid) error='请填写 1 至 1440 的整数分钟数。';
-    else if(!unscheduled&&start+mins>DAY) error='安排跨过了午夜，请缩短时长。';
-    else if(clash) error='与「'+clash.title+'」的 '+spanOf(clash)+' 冲突，请调整时间。';
+    const {problem,slot}=valid&&validKey(day)?proposed(day,start,mins,day===date?t?.id:null):{};
+    if(!validKey(day))error='请选择有效日期。';
+    else if(!valid)error='请填写 1 到 1440 的整数分钟数。';
+    else if(problem)error=problem;
     else if(record&&el.actualStart.value&&readTime(el.actualStart.value)+el.actualMins.valueAsNumber>DAY)
       error='实际时段跨过了午夜，请调整时间。';
-    $('readout').textContent=unscheduled?'暂放待安排':valid&&start+mins<=DAY?'结束于 '+fmt(start+mins):'';
-    f.querySelector('[data-action="unplan"]').hidden=unscheduled;
+    const d=new Date(),localToday=dayKey(d),minute=minutes(d);
+    $('finish-now').hidden=!t||t.done||day!==localToday||start==null||start>=minute||record;
+    // Changing the plan or recording a different finish invalidates an old
+    // decision. Closing the editor or declining the offer leaves the plan intact.
+    const actual=record?{start:readTime(el.actualStart.value),mins:el.actualMins.valueAsNumber}:null;
+    offer=!error&&record&&day===date&&day===localToday&&t?.start===start&&t?.mins===mins
+      ?S.overrun(list(),t,actual,minute):null;
+    const identity=offer?[offer.other.id,offer.start,actual.start,actual.mins].join('/'):'';
+    if(signature!==identity){accept.checked=false;signature=identity;}
+    $('adjust-next').hidden=!offer;
+    if(offer){
+      const other=offer.other;
+      $('delayed').textContent=`「${other.title}」原定 ${fmt(other.start)} 开始`;
+      $('rearrange').textContent=offer.start==null?'将它放回待安排':`同时改排到 ${range(offer.start,offer.start+other.mins)}`;
+    }
+    $('readout').textContent=start==null?'':valid&&start+mins<=DAY?'结束于 '+fmt(start+mins):'';
+    $('parkTime').textContent=start==null?'找空档':'暂不安排';
+    for(const button of f.querySelectorAll('[data-mins]'))button.setAttribute('aria-pressed',+button.dataset.mins===mins);
     $('error').textContent=error;
-    f.querySelector('.save').textContent=t?'保存':unscheduled?'加入待安排':'添加安排';
+    $('repair').innerHTML=slot?`<button type="button" class="quiet" data-action="fix-time" data-start="${slot.start}">${icon('clock',14)}改到 ${range(slot.start,slot.end)}</button>`:'';
+    f.querySelector('.save').textContent=offer&&accept.checked?'保存两项':t?(date===day?'保存':'移动到'+shortDay(day)):start==null?'加入待安排':'添加日程';
+    f.querySelector('.save').disabled=!!error;
     return !error;
   }
-  let fixedKind=!!t, fixedTint=!!t;
+  let fixedKind=!!t,fixedTint=!!t;
   f.oninput=e=>{
-    if(e?.target===el.kind) fixedKind=true;
-    if(e?.target?.name==='tint') fixedTint=true;
+    if(e?.target===el.kind)fixedKind=true;
+    if(e?.target?.name==='tint')fixedTint=true;
     if(!t&&e?.target===el.title){
-      const match=suggestions.find(([pattern])=>pattern.test(el.title.value));
-      if(!fixedKind) el.kind.value=match?.[1]||'list';
-      if(!fixedTint) el.tint.value=String(match?.[2]||1);
+      const hint=guessKind(el.title.value);
+      if(!fixedKind)el.kind.value=hint.kind;
+      if(!fixedTint)el.tint.value=String(hint.tint);
+    }
+    if(!el.record.checked&&!fields.actual){
+      el.actualStart.value=el.start.value;
+      el.actualMins.value=el.mins.value;
     }
     validate();
   };
   f.onchange=validate;
   f.onsubmit=e=>{
     e.preventDefault();
-    if(!validate()) return;
-    const title=el.title.value.trim();
-    if(!title||title.length>120){$('error').textContent='请填写 1 至 120 个字符的事项名称。';el.title.focus();return;}
-    const result={
-      id:t?.id||createId(),title,mins:el.mins.valueAsNumber,start:readTime(el.start.value),
-      kind:el.kind.value,tint:+el.tint.value,done:el.done.checked
-    };
-    if(t?.original) result.original=t.original;
-    if(result.done&&el.record.checked) result.actual={start:readTime(el.actualStart.value),mins:el.actualMins.valueAsNumber};
+    if(liveVoice!=null||!validate())return;
+    const title=el.title.value.trim(),key=el.date.value;
+    if(!title||title.length>120){$('error').textContent='请填写 1 到 120 个字符的事项名称。';el.title.focus();return;}
+    const moving=!!t&&key!==date;
+    const result={id:t&&!moving?t.id:createId(key),title,mins:el.mins.valueAsNumber,start:readTime(el.start.value),
+      kind:el.kind.value,tint:+el.tint.value,done:el.done.checked};
+    if(t?.original&&!moving)result.original=t.original;
+    if(result.done&&el.record.checked)result.actual={start:readTime(el.actualStart.value),mins:el.actualMins.valueAsNumber};
     const planned=result.start!=null;
-    commit(update(result),t?'已更新事项':planned?'已安排在 '+spanOf(result):'已加入待安排',
-      {tab:planned?'agenda':'tasks',at:result.start,mins:result.mins});
+    let items=S.insert(kit.read(key),result);
+    const move=offer&&accept.checked?offer:null;
+    if(move)items=S.insert(items,{...move.other,start:move.start});
+    const movedText=move?`已记录实际时段，${move.other.title}${move.start==null?'已放回待安排':'改到 '+fmt(move.start)}`:'';
+    commit(items,movedText||(moving?'已移到'+shortDay(key):t?'已更新事项':planned?'已安排在 '+spanOf(result):'已加入待安排'),
+      {date:key,leave:moving?list().filter(v=>v.id!==t.id):null,id:result.id,tab:planned?'agenda':'tasks',at:result.start,mins:result.mins});
   };
-  validate();
-  if(!t) el.title.focus();
+  validate();el.title.focus();
+}
+
+function hideMenu(){const m=$('menu');m.hidden=true;m.replaceChildren();}
+function menu(t,box){
+  if(!t||$('modal').open)return;
+  const m=$('menu');
+  function line(action,title,glyph,shortcut=''){
+    return `<button role="menuitem" data-action="${action}" data-id="${t.id}">${icon(glyph,16)}${title}<kbd>${shortcut}</kbd></button>`;
+  }
+  m.innerHTML=line('edit','编辑事项','pen','Enter')+line('done',t.done?'标为未完成':'标为完成',t.done?'circle':'done','空格')+
+    (!t.done&&date===today&&t.start!=null&&t.start<now?line('finish','刚刚结束','clock'):'')+
+    (!t.done&&!mode?line('pick',t.start==null?'查看可用空档':'找空档重排','replace','R'):'')+
+    (t.start!=null?line('back','放回待安排','inbox'):'')+
+    (!t.done&&date!==lastDate?line('tomorrow','移到次日待安排','next'):'')+line('duplicate','复制到待安排','copy')+
+    '<hr>'+line('remove','删除事项','trash','Del');
+  m.hidden=false;
+  m.style.left=clamp(6,innerWidth-m.offsetWidth-6,box.left)+'px';
+  m.style.top=clamp(6,innerHeight-m.offsetHeight-6,box.bottom+3)+'px';
+  m.querySelector('button').focus({preventScroll:true});
+}
+function duplicate(t){
+  const {title,mins,kind,tint}=t;
+  const record={id:createId(),title,start:null,mins,kind,tint,done:false};
+  commit(update(record),'已复制到待安排',{tab:'tasks',id:record.id});
+}
+function tomorrow(t){
+  const key=addDays(date,1);
+  if(!t||!validKey(key))return;
+  const {title,mins,kind,tint}=t,record={id:createId(key),title,start:null,mins,kind,tint,done:false};
+  commit(S.insert(kit.read(key),record),'已移到'+shortDay(key)+'的待安排',
+    {date:key,leave:list().filter(i=>i!==t),id:record.id,tab:'tasks'});
+}
+function help(){
+  const keys=[['用一句话记日程','N'],['语音记事','V'],['新建并选时间','Ctrl + N'],['搜索日程','Ctrl + K'],['回到现在','T'],['切换日期','←  →'],['撤销 / 重做','Ctrl + Z / Y'],['取消重排','Esc']];
+  openDialog(`<div class="modal help"><div class="row spread"><h2 id="formTitle">操作提示</h2>${btn('close','关闭','close')}</div>
+    <p>在空白处按住并拖动，划出一段时间。拖动事项底边可改时长，按住 Alt 可精确到分钟。右键事项可以重排或移到次日。</p>
+    ${keys.map(([name,key])=>`<div class="row spread"><span>${name}</span><kbd>${key}</kbd></div>`).join('')}</div>`);
+}
+function changeZoom(delta){
+  const z=zoom,center=top+span()/2;
+  zoom=delta?clamp(.6,2.5,Math.round(z*10+delta)/10):1;
+  top=center-(center-top)*z/zoom;paint();if(zoom!==z)rememberView();
 }
 function handleAction(button){
-  const {action:a,id,key}=button.dataset;
+  const {action:a,id,key,start}=button.dataset;
   const t=id?item(+id):null;
+  const f=$('editor')?.elements;
+  if(a!=='menu')hideMenu();
   switch(a){
     case 'prev':shiftDay(-1);break;
     case 'next':shiftDay(1);break;
+    case 'prev-week':shiftDay(-7);break;
+    case 'next-week':shiftDay(7);break;
     case 'today':goDay(today);break;
+    case 'locate':{
+      const n=next();
+      if(!n)return goDay(today);
+      highlighted=n.id;goDay(today,Math.max(0,(n.start>now+120?n.start:now)-40));highlighted=null;
+      break;
+    }
+    case 'search':search();break;
+    case 'outline':switchView(true);break;
+    case 'scale':switchView(false);break;
+    case 'help':help();break;
+    case 'result':{
+      goDay(key);const hit=item(+id);if(hit){
+        if(hit.start!=null){top=Math.max(0,hit.start-35);paint(true);}
+        edit(hit);
+      }
+      break;
+    }
     case 'calendar':calendar();break;
     case 'month':calendar(key);break;
     case 'date':goDay(key);break;
-    case 'settings':kit.settings(date);break;
+    case 'settings':clearToast();kit.settings(date);break;
     case 'mode':kit.toggleMini();break;
     case 'undo':case 'redo':history(a);break;
-    case 'zoom':case 'zoom+':case 'zoom-':{
-      const z=zoom,center=top+span()/2;
-      zoom=a==='zoom'?1:clamp(.7,2.5,Math.round(z*10+(a==='zoom+'?1:-1))/10);
-      top=center-(center-top)*z/zoom;paint();break;
-    }
+    case 'zoom':changeZoom(0);break;
+    case 'zoom+':changeZoom(1);break;
+    case 'zoom-':changeZoom(-1);break;
     case 'cancel':clear();paint();break;
+    case 'sort':sortByTime=!sortByTime;paint();break;
+    case 'capture':capture();break;
+    case 'voice':if($('capture')||$('editor'))listen();else capture(true);break;
+    case 'voice-cancel':cancelVoice();voiceState('idle');break;
+    case 'restore-title':f.title.value=button.dataset.prior;button.hidden=true;f.title.dispatchEvent(new Event('input',{bubbles:true}));break;
+    case 'voice-stop':stopVoice();break;
     case 'new':edit(null,filter?.[0]??null,filter?.[1]??DAY);break;
-    case 'edit':if(t) edit(t);break;
-    case 'close':$('modal').close();break;
-    case 'back':unschedule(t);break;
-    case 'done':toggleDone(t);break;
-    case 'remove':
-      if(t) commit(list().filter(v=>v.id!==t.id),'已删除事项');
+    case 'edit':if(t)edit(t);break;
+    case 'finish':if(t){edit(t);$('finish-now').click();}break;
+    case 'menu':menu(t,button.getBoundingClientRect());break;
+    case 'close':closeModal();break;
+    case 'back':
+      if(f){f.start.value='';$('editor').oninput();$('editor').requestSubmit();}
+      else unschedule(t);
       break;
-    case 'unplan':$('editor').elements.start.value='';$('editor').oninput();break;
+    case 'done':toggleDone(t);break;
+    case 'completed':expandedDone=!expandedDone;paint();
+      if(expandedDone)$('tasks').querySelector('.done-group')?.scrollIntoView({block:'nearest'});break;
+    case 'pick':pick(t);break;
+    case 'place':assign(t,+start);break;
+    case 'tomorrow':tomorrow(t);break;
+    case 'duplicate':if(t)duplicate(t);break;
+    case 'remove':if(t)commit(list().filter(v=>v.id!==t.id),'已删除「'+t.title+'」');break;
+    case 'fix-time':f.start.value=fmt(+start);$('editor').oninput();break;
+    case 'duration':f.mins.value=button.dataset.mins;$('editor').oninput();break;
+    case 'unplan':{
+      if(f.start.value)f.start.value='';
+      else{
+        const key=f.date.value;
+        if(!validKey(key))return;
+        const first=S.slots(kit.read(key),+f.mins.value,suggestFrom(key),key===date?+f.start.form.dataset.id:null)[0];
+        if(!first){$('error').textContent='没有足够长的空档，请调整时长或日期。';return;}
+        f.start.value=fmt(first.start);
+      }
+      $('editor').oninput();break;
+    }
     case 'mini-agenda':clear();tab='agenda';paint(true);break;
     case 'mini-tasks':clear();tab='tasks';paint(true);break;
     case 'mini-filter':chooseGap(+id,+button.dataset.end);break;
-    case 'quick':{
-      if(!t) return;
-      const g=filter||gaps().find(g=>fits(t,g));
-      if(g&&!t.done) assign(t,g[0]);
-      else edit(t);
-      break;
-    }
   }
 }
-
-
 // Pointer coordinates are measured against the scrollable day, not the
 // viewport. Scrolling or zooming therefore cannot change the chosen date.
 function timeAt(yPos,step=5){
@@ -701,10 +1234,12 @@ function timeAt(yPos,step=5){
 }
 function guessTime(zone,e,mins=0){
   const a=+zone.dataset.gap,b=+zone.dataset.end;
+  if(overview)return +zone.dataset.outline;
   if(!e.detail&&e.type==='click') return clamp(a,b-Math.max(1,mins),Number(zone.dataset.preview??Math.ceil(Math.max(top,a)/5)*5));
-  if(!mins&&b-a<=90&&!e.altKey) return a;
+  if(!mins&&b-a<=60&&!e.altKey) return a;
   const unit=e.altKey?1:5;
-  const target=mins?(e.clientY-ppm*mins/2):e.clientY;
+  const offset=drag?.offset??(mins/2);
+  const target=mins?e.clientY-ppm*offset:e.clientY;
   return clamp(a,b-Math.max(1,mins),timeAt(target,unit));
 }
 function resetHover(){
@@ -724,7 +1259,7 @@ function highlight(zone,e){
     return;
   }
   const a=+zone.dataset.gap,b=+zone.dataset.end;
-  if(b-a<=90&&!e.altKey) return;
+  if(b-a<=60&&!e.altKey) return;
   const s=guessTime(zone,e);
   if(s===cursorTime) return;
   cursorTime=s;
@@ -738,29 +1273,95 @@ function highlight(zone,e){
   const count=queue().filter(q=>!q.done&&q.mins<=b-s).length;
   label.innerHTML=icon('plus',15)+`<b>${fmt(s)}</b>${count?'安排事项':'新建事项'}`;
 }
+
 document.addEventListener('click',e=>{
-  if(!ready||skipClick||kit.open) return;
+  if(!ready||skipClick||kit.open||saving||drag?.active||marquee?.active||resize)return;
   if(e.target===$('modal')){
     const r=$('modal').getBoundingClientRect();
-    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) $('modal').close();
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom){
+      if(!$('editor')&&!$('capture')?.hasAttribute('data-dirty'))closeModal();
+    }
     return;
   }
   const button=e.target.closest('[data-action]');
-  if(button) return handleAction(button);
+  if(button)return handleAction(button);
   const row=e.target.closest('[data-item]');
   if(row){
     const t=item(+row.dataset.item);
-    if(t?.start!=null) return edit(t);
+    if(t?.start!=null)return edit(t);
     return pick(t);
   }
   const zone=e.target.closest('[data-gap]');
   if(zone){
-    const p=item(selected);
-    const s=guessTime(zone,e,p?.mins||0),b=+zone.dataset.end;
-    if(p) return assign(p,s);
+    const p=item(selected),s=guessTime(zone,e,p?.mins||0),b=+zone.dataset.end;
+    if(p){
+      if(b-(+zone.dataset.gap)<p.mins||zone.classList.contains('cant'))return toast('这段时间放不下该事项');
+      return assign(p,s);
+    }
+    if(overview&&b-s>120&&!queue().some(t=>fits(t,[s,b])))return edit(null,s,b);
     chooseGap(s,b);
   }
 });
+document.addEventListener('contextmenu',e=>{
+  const row=e.target.closest('[data-item]');
+  if(!row||$('modal').open||kit.open||saving||drag?.active)return;
+  e.preventDefault();
+  menu(item(+row.dataset.item),{left:e.clientX,bottom:e.clientY});
+});
+document.addEventListener('pointerdown',e=>{
+  if(!$('menu').hidden&&!e.target.closest('#menu')){
+    hideMenu();e.preventDefault();e.stopImmediatePropagation();
+    skipClick=true;
+    window.addEventListener('pointerup',()=>setTimeout(()=>skipClick=false,0),{once:true});
+  }
+},true);
+function revealCandidate(el){
+  const t=item(selected);
+  if(!t||!el?.matches('.candidates button')||drag)return;
+  activeSlot=+el.dataset.start;
+  const root=$(overview?'outline':'track');
+  root.querySelectorAll('.can').forEach(g=>{
+    const active=activeSlot>=+g.dataset.gap&&activeSlot+t.mins<=+g.dataset.end;
+    g.classList.toggle('primary-option',active);
+    if(active){
+      if(overview){g.dataset.outline=activeSlot;g.scrollIntoView({block:'nearest'});}
+      else{
+        if(activeSlot<top||activeSlot+t.mins>top+span())$('timeline').scrollTop=(activeSlot-32)*ppm;
+        positionGhost(g,activeSlot);
+      }
+    }
+  });
+  for(const button of $('tasks').querySelectorAll('.candidates button'))button.classList.toggle('target',el===button);
+}
+$('tasks').addEventListener('pointerover',e=>revealCandidate(e.target.closest('button')));
+$('tasks').addEventListener('focusin',e=>revealCandidate(e.target));
+function moveSelection(e){
+  const m=marquee;
+  if(!m.active&&Math.abs(e.clientY-m.y)<5)return;
+  if(!m.active){
+    resetHover();m.active=true;
+    document.body.setPointerCapture(e.pointerId);
+    document.body.classList.add('selecting');
+    m.preview=document.createElement('div');
+    m.preview.className='selection-preview';
+    $('track').append(m.preview);
+  }
+  const cursor=clamp(m.a,m.b,timeAt(e.clientY,e.altKey?1:5));
+  m.start=Math.min(m.anchor,cursor);
+  m.end=Math.max(m.anchor,cursor);
+  if(m.end===m.start){
+    if(m.end===m.b)m.start=Math.max(m.a,m.end-1);else m.end=Math.min(m.b,m.start+1);
+  }
+  const len=m.end-m.start;
+  m.preview.style.cssText=pos(m.start,len);
+  m.preview.textContent=height(len)>29?range(m.start,m.end)+'　'+lengthOf(len):'';
+  if(height(len)<=29){
+    const hint=$('float');
+    hint.textContent=range(m.start,m.end)+'　'+shortLen(len);hint.style.display='block';
+    hint.style.left=clamp(5,innerWidth-hint.offsetWidth-10,e.clientX+14)+'px';
+    hint.style.top=clamp(6,innerHeight-48,e.clientY+12)+'px';
+  }else $('float').style.display='none';
+}
 function moveRuler(x){
   const box=$('ruler').getBoundingClientRect();
   $('timeline').scrollTop=((x-box.left)/box.width*DAY-grab)*ppm;
@@ -781,10 +1382,17 @@ $('ruler').onkeydown=e=>{
 $('timeline').onscroll=()=>{resetHover();onScroll()};
 $('timeline').onmouseleave=resetHover;
 document.addEventListener('pointerdown',e=>{
-  if(!ready||drag||resize||kit.open||mode||e.button!==0||e.target.closest('button')||$('modal').open) return;
+  if(!ready||saving||drag||resize||marquee||kit.open||mode||e.button!==0||$('modal').open)return;
+  const gap=e.target.closest('[data-gap]');
+  if(gap&&!selected&&!overview){
+    const a=+gap.dataset.gap,b=+gap.dataset.end;
+    marquee={a,b,y:e.clientY,pointer:e.pointerId,anchor:clamp(a,b,timeAt(e.clientY,e.altKey?1:5)),active:false};
+    return;
+  }
+  if(e.target.closest('button'))return;
   const el=e.target.closest('[data-item]');if(!el) return;
   const t=item(+el.dataset.item);
-  if(!t) return;
+  if(!t||t.done&&el.closest('#tasks')) return;
   if(e.target.closest('.resize-handle')){
     const until=scheduled().find(v=>v.start>t.start)?.start??DAY;
     resize={t,el,until,mins:t.mins,pointer:e.pointerId};
@@ -792,18 +1400,18 @@ document.addEventListener('pointerdown',e=>{
     document.body.classList.add('sizing');
     return;
   }
-  drag={x:e.clientX,y:e.clientY,t,active:false,previous:selected,filter,pointer:e.pointerId};
+  drag={x:e.clientX,y:e.clientY,t,active:false,previous:selected,filter,pointer:e.pointerId,offset:t.start==null||overview?Math.min(10,t.mins/2):clamp(0,t.mins,(e.clientY-el.getBoundingClientRect().top)/ppm)};
 });
 function moveDrag(e){
   const d=drag,t=d.t;
   if(!d.active&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<5) return;
   if(!d.active){
-    d.active=true;selected=t.id;filter=null;document.body.classList.add('dragging');
+    d.active=true;clearToast();activeSlot=suggestionsFor(t)[0]?.start??null;selected=t.id;filter=null;document.body.classList.add('dragging');
     document.body.setPointerCapture(e.pointerId);
     paint();
     $('float').innerHTML=icon(t.kind)+`<b class="cut">${esc(t.title)}</b>${t.mins} 分钟`;
   }
-  const el=document.elementFromPoint(e.clientX,e.clientY),zone=el?.closest('.clear.can');
+  const el=document.elementFromPoint(e.clientX,e.clientY),zone=el?.closest('.clear.can,.opening.can');
   d.back=!!el?.closest('.drawer')&&t.start!=null;
   $('drawer').classList.toggle('dropzone',d.back);
   if(d.zone!==zone&&d.zone){
@@ -836,22 +1444,35 @@ function moveResize(e){
 }
 function scrollWhileDragging(e){
   cancelAnimationFrame(autoScroll);
-  const tl=$('timeline'),box=tl.getBoundingClientRect();
+  const tl=$(overview?'outline':'timeline'),box=tl.getBoundingClientRect();
   if(e.clientX<box.left||e.clientX>=box.right||e.clientY<box.top||e.clientY>=box.bottom) return;
   const step=e.clientY<box.top+34?-8:e.clientY>box.bottom-34?8:0;
   if(!step) return;
   function stepOnce(){
-    if(!drag?.active&&!resize) return;
+    if(!drag?.active&&!resize&&!marquee?.active) return;
     const before=tl.scrollTop;
     tl.scrollTop+=step;
     if(before===tl.scrollTop) return;
     if(resize) moveResize(e);
-    else moveDrag(e);
+    else if(marquee)moveSelection(e);else moveDrag(e);
     autoScroll=requestAnimationFrame(stepOnce);
   }
   autoScroll=requestAnimationFrame(stepOnce);
 }
 function stopPointer(cancel=false){
+  if(marquee){
+    const m=marquee;
+    marquee=null;
+    if(!m.active)return;
+    if(document.body.hasPointerCapture(m.pointer))document.body.releasePointerCapture(m.pointer);
+    m.preview.remove();
+    document.body.classList.remove('selecting');
+    $('float').style.display='none';
+    cancelAnimationFrame(autoScroll);
+    skipClick=true;setTimeout(()=>skipClick=false,0);
+    if(!cancel)edit(null,m.start,m.end,{mins:m.end-m.start});
+    return;
+  }
   const d=drag,r=resize;
   drag=null;resize=null;
   if(!d?.active&&!r) return;
@@ -876,47 +1497,77 @@ window.addEventListener('pointermove',e=>{
   if(!ready||mode||kit.open||$('modal').open) return;
   if(resize?.pointer===e.pointerId) moveResize(e);
   else if(drag?.pointer===e.pointerId) moveDrag(e);
-  else if(!drag&&!resize) highlight(e.target.closest('.clear'),e);
-  if(resize||drag?.active) scrollWhileDragging(e);
+  else if(marquee?.pointer===e.pointerId)moveSelection(e);
+  else if(!drag&&!resize&&!marquee&&$('menu').hidden)highlight(e.target.closest('.clear'),e);
+  if(resize||drag?.active||marquee?.active) scrollWhileDragging(e);
 });
 window.addEventListener('pointerup',e=>{
-  if((drag||resize)?.pointer===e.pointerId) stopPointer();
+  if((drag||resize||marquee)?.pointer===e.pointerId)stopPointer();
 });
 window.addEventListener('pointercancel',()=>stopPointer(true));
-window.addEventListener('blur',()=>stopPointer(true));
+window.addEventListener('blur',()=>{stopPointer(true);hideMenu();skipClick=false;});
+
 window.addEventListener('keydown',e=>{
-  if(!ready||kit.open||$('modal').open||e.isComposing||e.defaultPrevented||e.altKey||e.metaKey) return;
-  if(e.target.closest('input,textarea,select,[contenteditable=true]')) return;
-  if(e.key==='Escape'){
-    stopPointer(true);clear();paint();return;
+  if(!ready||saving||kit.open||e.isComposing||e.defaultPrevented||e.altKey||e.metaKey)return;
+  if($('modal').open){
+    if(e.key==='Enter'&&(liveVoice!=null||e.repeat)){
+      e.preventDefault();if(!e.repeat&&($('capture')||$('editor'))?.dataset.phase==='listening')stopVoice();
+    }
+    return;
   }
-  if(drag||resize) return;
+  if(e.target.closest('input,textarea,select,[contenteditable=true]'))return;
+  if(!$('menu').hidden){
+    if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();hideMenu();return;}
+    if(e.key==='ArrowUp'||e.key==='ArrowDown'){
+      const buttons=Array.from($('menu').querySelectorAll('button'));
+      e.preventDefault();buttons[(buttons.indexOf(e.target)+(e.key==='ArrowUp'?-1:1)+buttons.length)%buttons.length].focus();
+    }
+    return;
+  }
+  if(e.key==='Escape'){stopPointer(true);clear();paint();clearToast();return;}
+  if(drag||resize||marquee)return;
   const key=e.key.toLowerCase();
-  if(e.ctrlKey&&['z','y'].includes(key)){
-    e.preventDefault();history(key==='z'&&!e.shiftKey?'undo':'redo');return;
+  if(e.ctrlKey){
+    if(['z','y'].includes(key)){e.preventDefault();history(key==='z'&&!e.shiftKey?'undo':'redo');}
+    if(key==='k'||key==='f'){e.preventDefault();search();}
+    if(key==='n'){e.preventDefault();edit(null,filter?.[0]??null,filter?.[1]??DAY);}
+    if(!mode&&!overview&&['-','=','+','0'].includes(key)){e.preventDefault();changeZoom(key==='0'?0:key==='-'?-1:1);}
+    return;
   }
-  if(e.ctrlKey) return;
-  if(['Enter',' '].includes(e.key)&&e.target.matches('[role="button"]')){
-    e.preventDefault();e.target.click();return;
+  const focus=item(+e.target.dataset.item);
+  if(focus){
+    if(key===' '){e.preventDefault();toggleDone(focus);return;}
+    if(key==='r'){e.preventDefault();pick(focus);return;}
+    if(key==='enter'){e.preventDefault();edit(focus);return;}
+    if(key==='delete'){e.preventDefault();commit(list().filter(t=>t.id!==focus.id),'已删除事项');return;}
   }
-  if(key==='n'){e.preventDefault();edit(null,filter?.[0]??null,filter?.[1]??DAY);}
+  if(e.repeat&&['v','n','t'].includes(key))return;
+  if(key==='n'){e.preventDefault();capture();}
+  if(key==='v'){e.preventDefault();capture(true);}
+  if(key==='a')switchView(!overview);
   if(key==='t'){e.preventDefault();goDay(today);}
-  if(key==='arrowleft') shiftDay(-1);
-  if(key==='arrowright') shiftDay(1);
+  if(key==='?'||key==='/'){e.preventDefault();help();}
+  if(key==='arrowleft')shiftDay(-1);
+  if(key==='arrowright')shiftDay(1);
 });
+$('timeline').addEventListener('wheel',e=>{
+  if(e.ctrlKey&&!mode&&!drag&&!resize&&!marquee&&!$('modal').open&&!kit.open){
+    e.preventDefault();changeZoom(e.deltaY>0?-1:1);
+  }
+},{passive:false});
 window.addEventListener('resize',()=>{
   if(!ready) return;
   stopPointer(true);
   const compact=miniView();
   if(mode!==compact){
     mode=compact;clear();paint(true);
-  }else if(!mode) track();
+  }else if(!mode&&!overview)track();
 });
 function reload(){
   if(!ready) return;
   stopPointer(true);clear();clearToast();
-  if($('modal').open) $('modal').close();
-  pages.clear();top=todayAnchor();paint(true);
+  if($('modal').open)closeModal();
+  journal.clear();top=todayAnchor();paint(true);
 }
 window.addEventListener('shixi:reload',reload);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) tick()});
@@ -924,6 +1575,8 @@ window.addEventListener('focus',tick);
 async function start(){
   try{
     await kit.ready;
+    zoom=clamp(.6,2.5,kit.view.zoom/100);
+    overview=kit.view.overview;
     mode=miniView();top=todayAnchor();
     ready=true;paint(true);
     document.documentElement.dataset.ready='true';

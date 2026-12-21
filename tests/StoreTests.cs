@@ -146,12 +146,83 @@ namespace Shixi
             }
         }
 
+        private static void ExercisePair(string folder)
+        {
+            const string next = "2026-12-22";
+            string moving = Item("私人日程", 900, 45, 1);
+            string fixedTask = Item("通话", 945, 30, 2);
+            string source = Items(moving), destination = Items(fixedTask);
+            string both = Items(moving, fixedTask);
+            string backup = Path.Combine(folder, "跨日.json");
+            using (var store = new PlannerStore(folder))
+            {
+                store.SaveDay(Date, source);
+                store.SaveDay(next, destination);
+                string before = store.ReadAll();
+                Reject(delegate { store.SavePair(Date, "[]", Date, both); }, "Accepted identical dates.");
+                Reject(delegate { store.SavePair(Date, "[]", "2026-02-29", both); }, "Accepted invalid date.");
+                Reject(delegate { store.SavePair(Date, "[]", next, Items(moving, Item("冲突", 920, 30, 2))); },
+                    "Accepted overlap on the second day.");
+                Assert(store.ReadAll() == before && store.History(Date) == "[]" && store.History(next) == "[]",
+                    "Failed pair modified the calendar or history.");
+
+                store.SavePair(Date, "[]", next, both);
+                string moved = store.ReadAll();
+                var calendar = (Map)Json.DeserializeObject(moved);
+                Assert(!calendar.ContainsKey(Date) && Json.Serialize(calendar[next]) == both,
+                    "Moving the only item did not clear the source and keep the destination.");
+                string oldFirst = store.History(Date), oldSecond = store.History(next);
+                var a = (Map)Latest(store)[0];
+                var b = (Map)((object[])Json.DeserializeObject(oldSecond))[0];
+                Assert(Json.Serialize(a["items"]) == source && Json.Serialize(b["items"]) == destination &&
+                    (string)a["at"] == (string)b["at"], "Missing paired revisions.");
+                store.SavePair(next, both, Date, "[]");
+                Assert(store.History(Date) == oldFirst && store.History(next) == oldSecond, "Pair no-op added history.");
+                store.Export(backup);
+
+                store.SavePair(Date, source, next, destination);
+                Assert(store.ReadAll() == before && store.History(Date) == oldFirst &&
+                    ((object[])Json.DeserializeObject(store.History(next))).Length == 2, "Paired undo lost history.");
+                Assert(store.Import(backup) == 1 && store.ReadAll() == moved &&
+                    store.History(Date) == oldFirst && store.History(next) == oldSecond, "Pair backup mismatch.");
+                Reject(delegate { store.SavePair(next, destination, Date, "[{}]"); }, "Accepted invalid second payload.");
+                Assert(store.ReadAll() == moved && store.History(Date) == oldFirst && store.History(next) == oldSecond,
+                    "Pair failure changed existing revisions.");
+            }
+        }
+
+        private static void ExercisePairLimit(string folder)
+        {
+            // Fill to less than one day's headroom, then move a day in destination-first order.
+            string[] parts = new string[500];
+            string name = new String('甲', 120);
+            for (int i=0; i<parts.Length; ++i) parts[i] = Item(name, null, 30, i+1);
+            string fullDay = Items(parts);
+            int count = (12 * 1024 * 1024) / Encoding.UTF8.GetByteCount(fullDay);
+            const string source = "2024-01-01", destination = "2025-01-01";
+            using (var store = new PlannerStore(folder))
+            {
+                for (int i=0; i<count; ++i)
+                    store.SaveDay(new DateTime(2024,1,1).AddDays(i).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), fullDay);
+                store.SavePair(destination, fullDay, source, "[]");
+                string old = store.History(source);
+                Assert(old != "[]" && store.History(destination) == "[]", "Reordered move failed at capacity.");
+                Reject(delegate { store.SavePair(destination, fullDay.Replace('甲','乙'), source, fullDay); },
+                    "Combined size exceeded the calendar limit.");
+                Assert(store.History(source) == old && store.History(destination) == "[]", "Capacity failure lost history.");
+                store.SavePair(source, fullDay, destination, "[]");
+                Assert(!store.History(destination).Contains("乙"), "Capacity failure retained the first write.");
+            }
+        }
+
         public static int Main()
         {
             string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "storage-check-本地-" + Guid.NewGuid().ToString("N"));
             try
             {
                 Exercise(dir);
+                ExercisePair(Path.Combine(dir, "pair"));
+                ExercisePairLimit(Path.Combine(dir, "capacity"));
                 Console.WriteLine("SQLite storage: {0} checks passed.", checks);
                 return 0;
             }

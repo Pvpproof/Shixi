@@ -11,7 +11,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 namespace Shixi {
-    internal sealed class PlannerWindow : Form {
+    internal sealed partial class PlannerWindow : Form {
         const string Origin="https://app.shixi.invalid/";
         const string Index=Origin+"index.html";
         readonly PlannerStore store;
@@ -26,10 +26,10 @@ namespace Shixi {
         readonly Timer closeTimeout=new Timer{Interval=4500};
         internal PlannerWindow(PlannerStore db){
             store=db;
-            foreach(string name in new[]{"index.html","style.css","app.js","bridge.js","options.css"})
+            foreach(string name in new[]{"index.html","style.css","app.js","interpret.js","scenery.js","planner.js","bridge.js","options.css"})
                 assets[Origin+name]=Program.Resource(name);
             publicKey=Encoding.UTF8.GetString(Program.Resource("public.xml")).TrimStart('\uFEFF').Trim();
-            Text="时隙"; BackColor=Color.White; StartPosition=FormStartPosition.Manual;
+            Text="时隙"; BackColor=Color.White; WindowChrome.Attach(this); StartPosition=FormStartPosition.Manual;
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             AutoScaleMode=AutoScaleMode.None;
             KeyPreview=true;
@@ -79,7 +79,7 @@ namespace Shixi {
                 core.WebMessageReceived+=OnMessage;
                 core.ProcessFailed+=delegate(object s,CoreWebView2ProcessFailedEventArgs a){
                     if(a.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited){
-                        ready=false;
+                        CancelVoice();ready=false;
                         if(MessageBox.Show(this,"界面进程已停止。重新载入最近写入磁盘的日程吗？","时隙",MessageBoxButtons.YesNo)==DialogResult.Yes)core.Reload();
                     }
                 };
@@ -164,7 +164,7 @@ namespace Shixi {
             base.OnFormClosing(e);
         }
         protected override void Dispose(bool disposing){
-            if(disposing){tray.Visible=false;tray.Dispose();closeTimeout.Dispose();}
+            if(disposing){CancelVoice();tray.Visible=false;tray.Dispose();closeTimeout.Dispose();}
             base.Dispose(disposing);
         }
         void Post(object message){
@@ -173,6 +173,7 @@ namespace Shixi {
         }
         object GetPrefs(){
             return new {mini=prefs.Mini,pin=prefs.Pin,tray=prefs.Tray,feed=prefs.Feed??"",version=Program.Version,
+                overview=prefs.Overview,zoom=prefs.TimelineZoom>=60&&prefs.TimelineZoom<=250?prefs.TimelineZoom:100,
                 path=Program.Home,canUpdate=publicKey.Length>0};
         }
         static string Field(Dictionary<string,object> req,string key){
@@ -191,9 +192,19 @@ namespace Shixi {
                         result=new{days=store.ReadAll(),prefs=GetPrefs()};ready=true;break;
                     case "save":
                         store.SaveDay(Field(req,"date"),Field(req,"items"));break;
+                    case "pair":
+                        store.SavePair(Field(req,"date"),Field(req,"items"),Field(req,"other"),Field(req,"more"));break;
                     case "history":
                         result=store.History(Field(req,"date"));break;
+                    case "voice-start":StartVoice((int)req["session"]);break;
+                    case "voice-stop":if(recording!=null&&utterance==(int)req["session"])recording.Stop();break;
+                    case "voice-cancel":if(utterance==(int)req["session"])CancelVoice();break;
                     case "mini":ToggleMini();result=GetPrefs();break;
+                    case "view":
+                        int zoom=(int)req["zoom"];
+                        if(zoom<60||zoom>250||zoom%10!=0)throw new ArgumentException("无效的时间轴比例。");
+                        // Persist with window bounds on close. Wheel gestures do not write to disk.
+                        prefs.Overview=(bool)req["overview"];prefs.TimelineZoom=zoom;break;
                     case "prefs":
                         if(networkBusy)throw new InvalidOperationException("请等待当前更新操作完成。");
                         string feed=Field(req,"feed").Trim();

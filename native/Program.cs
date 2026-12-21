@@ -55,6 +55,8 @@ namespace Shixi {
         public bool Mini {get;set;}
         public bool Pin {get;set;}
         public bool Tray {get;set;}
+        public bool Overview {get;set;}
+        public int TimelineZoom {get;set;}
         public int[] WideBounds {get;set;}
         public int[] SlimBounds {get;set;}
         public string Feed {get;set;}
