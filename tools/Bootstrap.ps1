@@ -5,7 +5,10 @@ function New-ShixiBootstrap {
 
     $name = 'zig-x86_64-windows-0.14.1'
     $sha = '554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c'
-    $archive = Get-ShixiArtifact ($name+'.zip') $sha @("https://ziglang.org/download/0.14.1/$name.zip") 240
+    # The 82 MB official archive can take over four minutes on Windows runners.
+    # Allow a slow, active transfer. Get-ShixiArtifact still detects stalls,
+    # verifies the pinned hash and only reuses a verified local archive.
+    $archive = Get-ShixiArtifact ($name+'.zip') $sha @("https://ziglang.org/download/0.14.1/$name.zip") 480
     $zig = Join-Path (Get-Item -LiteralPath '.deps').FullName "$name\zig.exe"
     if (-not (Test-Path -LiteralPath $zig -PathType Leaf)) {
         & "$env:SystemRoot\System32\tar.exe" -xf $archive -C .deps
