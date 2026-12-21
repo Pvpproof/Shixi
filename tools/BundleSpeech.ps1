@@ -15,12 +15,35 @@ $release = "sherpa-onnx-v$voiceVersion-win-x64-shared-MT-Release-no-tts-lib"
 $archive = Get-ShixiArtifact "sherpa-$voiceVersion-no-tts.tar.bz2" '50ACA0C9A534EBABEDFEEF3696BB92673AB099D90FC772948127A247ADAFE3F8' @(
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$voiceVersion/$release.tar.bz2"
 )
-& tar.exe -xjf $archive -C $payload --strip-components 2 "$release/lib/sherpa-onnx-c-api.dll" "$release/lib/onnxruntime.dll"
-if ($LASTEXITCODE -ne 0) { throw 'Voice runtime extraction failed.' }
+# Git for Windows can put GNU tar first on PATH. It can interpret a drive letter
+# as a remote archive. Use the inbox bsdtar with relative paths and no stdin.
+function Expand-ShixiVoiceRuntime {
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = Join-Path ([Environment]::SystemDirectory) 'tar.exe'
+    $start.WorkingDirectory = (Get-Location).Path
+    $start.Arguments = '-xf ".deps/{0}" -C build/app --strip-components 2 "{1}/lib/sherpa-onnx-c-api.dll" "{1}/lib/onnxruntime.dll"' -f [IO.Path]::GetFileName($archive), $release
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    Write-Host "[deps] Extracting voice runtime using $($start.FileName) (limit 45 s)"
+    $extract = [Diagnostics.Process]::Start($start)
+    try {
+        $extract.StandardInput.Close()
+        if (-not $extract.WaitForExit(45000)) {
+            $extract.Kill()
+            throw 'Voice runtime extraction timed out after 45 s.'
+        }
+        if ($extract.ExitCode -ne 0) { throw "Voice runtime extraction failed (tar exit $($extract.ExitCode))." }
+    } finally { $extract.Dispose() }
+    Write-Host "[deps] Voice runtime extracted ($($watch.Elapsed.TotalSeconds.ToString('F1')) s)"
+}
+Expand-ShixiVoiceRuntime
 if ((Get-FileHash -LiteralPath "$payload\sherpa-onnx-c-api.dll").Hash -ne '02121CE74A994F188E839BDD67110A9EABC33BC26B2E03195499CF99FA4A50E4' -or
     (Get-FileHash -LiteralPath "$payload\onnxruntime.dll").Hash -ne '756C938B0F2D14C45C7AD469C6429041D7E905EE6C6AD6049AA67CE937567E97') {
     throw 'Unexpected voice runtime checksum.'
 }
+Write-Host '[deps] Verified both voice runtime DLLs'
 $revision = 'b9be81f36bb3121ec28fa09ed64da61bf6fb7ea5'
 $model = 'pengzhendong/offline-paraformer-zh'
 $mirror = 'https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2024-03-09/resolve/906992d326ebf0c5171cde675aa0902be9e5bc6c'
