@@ -28,21 +28,57 @@ namespace Shixi
             { MaxJsonLength = BackupLimit, RecursionLimit = 16 };
         private readonly object gate = new object();
         private readonly string directory;
+        private enum OpenMode { CreateOrOpen, Current, ReadOnly }
+        private readonly bool readOnly;
+        private FileStream sourceLock;
         private IntPtr db;
 
-        public PlannerStore(string dataDirectory)
+        internal static PlannerStore OpenReadOnly(string dataDirectory)
         {
+            return new PlannerStore(dataDirectory, OpenMode.ReadOnly);
+        }
+
+        internal static PlannerStore OpenCurrent(string dataDirectory)
+        {
+            return new PlannerStore(dataDirectory, OpenMode.Current);
+        }
+
+        public PlannerStore(string dataDirectory) : this(dataDirectory, OpenMode.CreateOrOpen) { }
+
+        private PlannerStore(string dataDirectory, OpenMode mode)
+        {
+            readOnly = mode == OpenMode.ReadOnly;
             try
             {
                 directory = LocalPath(dataDirectory);
-                Directory.CreateDirectory(directory);
                 string path = Path.Combine(directory, "planner.sqlite3");
-                // READWRITE | CREATE | FULLMUTEX | PRIVATECACHE
-                Check(Native.sqlite3_open_v2(Utf8.GetBytes(path + "\0"), out db, 0x50006, IntPtr.Zero));
+                bool create = mode == OpenMode.CreateOrOpen;
+                if (create) Directory.CreateDirectory(directory);
+                else CheckPhysicalPath(path);
+                if (readOnly)
+                {
+                    OpenExisting(path);
+                    return;
+                }
+                if (!create)
+                {
+                    Require(new FileInfo(path).Length > 0, "已有日程文件为空，未重新初始化。请保留原文件并检查备份。");
+                    CheckSidecars(path, true);
+                }
+                // READWRITE | FULLMUTEX | PRIVATECACHE. CREATE only on the first-run path.
+                Check(Native.sqlite3_open_v2(Utf8.GetBytes(path + "\0"), out db, create ? 0x50006 : 0x50002, IntPtr.Zero));
                 Check(Native.sqlite3_busy_timeout(db, 3000));
                 Exec("PRAGMA trusted_schema=OFF");
                 Exec("PRAGMA synchronous=FULL");
                 Exec("PRAGMA secure_delete=ON");
+                if (!create)
+                {
+                    Require(Native.sqlite3_db_readonly(db, Utf8.GetBytes("main\0")) == 0,
+                        "已有日程文件不可写，请检查文件和目录权限。");
+                    // Let SQLite recover its own journal before reading the version.
+                    ValidateSchema();
+                    return;
+                }
                 Transaction(delegate
                 {
                     string version = Scalar("PRAGMA user_version");
@@ -59,8 +95,141 @@ namespace Shixi
             catch
             {
                 Dispose();
-                throw new StoreException("无法打开本机日程，请检查存储目录权限与磁盘空间。");
+                throw new StoreException(readOnly ? "无法打开旧日程，请检查文件和读取权限。" :
+                    "无法打开本机日程，请检查存储目录权限与磁盘空间。");
             }
+        }
+
+        private void CheckPhysicalPath(string path)
+        {
+            const string links = "日程目录或文件是链接，无法安全读取。";
+            for (var dir = new DirectoryInfo(directory); dir != null; dir = dir.Parent)
+                Require((File.GetAttributes(dir.FullName) & FileAttributes.ReparsePoint) == 0, links);
+            Require((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0, links);
+        }
+
+        private const string JournalWarning = "旧日程存在未处理的数据库日志，请先用原版时汐正常打开并退出，再重试。";
+
+        private static void CheckSidecars(string path, bool allowRecovery)
+        {
+            foreach (string suffix in new[] { "-journal", "-wal", "-shm" })
+            {
+                FileAttributes attr;
+                try { attr = File.GetAttributes(path + suffix); }
+                catch (FileNotFoundException) { continue; }
+                Require(allowRecovery, JournalWarning);
+                Require((attr & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0, "日程数据库日志文件异常。");
+            }
+        }
+
+        // A read-only SQLite handle alone can still need WAL side files. Pin the
+        // existing rollback-mode file against writes and replacement until Dispose.
+        private void OpenExisting(string path)
+        {
+            try { sourceLock = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); }
+            catch (IOException) { throw new StoreException("无法安全读取旧日程，请先退出其他版本的时汐再试。"); }
+            CheckSidecars(path, false);
+            var header = new byte[20];
+            Require(sourceLock.Length >= 100 && sourceLock.Read(header, 0, header.Length) == header.Length &&
+                Encoding.ASCII.GetString(header, 0, 16) == "SQLite format 3\0", "旧日程数据库格式无效。");
+            Require(header[18] == 1 && header[19] == 1, JournalWarning);
+            // READONLY | FULLMUTEX | PRIVATECACHE. Never initialize or recover the source.
+            Check(Native.sqlite3_open_v2(Utf8.GetBytes(path + "\0"), out db, 0x50001, IntPtr.Zero));
+            Exec("PRAGMA trusted_schema=OFF");
+            Exec("PRAGMA query_only=ON");
+            Exec("PRAGMA temp_store=MEMORY");
+            Require(Scalar("PRAGMA query_only") == "1", "无法以只读模式打开旧日程。");
+            ValidateSchema();
+        }
+
+        private void ValidateSchema()
+        {
+            Require(Scalar("PRAGMA user_version") == "1" &&
+                Scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND rootpage>0 AND name IN ('days','changes')") == "2" &&
+                Columns("days") == "day TEXT,bytes INTEGER,items TEXT" &&
+                Columns("changes") == "seq INTEGER,day TEXT,at TEXT,bytes INTEGER,items TEXT",
+                "日程数据库版本或结构不受支持，请保留原文件。");
+        }
+
+        private string Columns(string table)
+        {
+            var fields = new List<string>();
+            Rows("PRAGMA table_info(" + table + ")", delegate(IntPtr row)
+            {
+                Require(Text(row, 5) == (fields.Count == 0 ? "1" : "0"), "日程数据库主键不符合预期。");
+                fields.Add(Text(row, 1) + " " + Text(row, 2).ToUpperInvariant());
+            });
+            return String.Join(",", fields);
+        }
+
+        internal bool HasRecords()
+        {
+            return Guard("无法检查日程和修改记录。", delegate
+            {
+                return Scalar("SELECT 1 FROM days NOT INDEXED LIMIT 1") != null ||
+                    Scalar("SELECT 1 FROM changes NOT INDEXED LIMIT 1") != null;
+            });
+        }
+
+        internal void CopyIntoEmpty(PlannerStore source)
+        {
+            Require(!readOnly && source != null && source.readOnly, "请以只读方式打开需要复制的旧日程。");
+            Guard("未能复制旧日程，原有数据已保留。", delegate
+            {
+                Transaction(delegate
+                {
+                    // This test must be inside BEGIN IMMEDIATE, even if the UI already checked.
+                    Require(!HasRecords(), "当前日程或修改记录已存在，不能覆盖。");
+                    source.Guard("旧日程读取失败，未复制任何数据。", delegate
+                    {
+                        Require(source.Scalar("PRAGMA integrity_check(1)") == "ok", "旧日程数据库不完整，未复制任何数据。");
+                        source.CopyRows(this, false);
+                        source.CopyRows(this, true);
+                        return true;
+                    });
+                });
+                return true;
+            });
+        }
+
+        // Stream validated records directly into the destination transaction.
+        // History includes removed days. Preserve its original sequence and timestamps.
+        private void CopyRows(PlannerStore target, bool history)
+        {
+            long total = 0;
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            string sql = history ? "SELECT day,bytes,items,seq,at FROM changes NOT INDEXED ORDER BY seq" :
+                "SELECT day,bytes,items FROM days NOT INDEXED";
+            Rows(sql, delegate(IntPtr row)
+            {
+                // Check storage classes before sqlite3_column_text implicitly converts values.
+                const int IntegerValue = 1, TextValue = 3;
+                Require(Native.sqlite3_column_type(row, 0) == TextValue &&
+                    Native.sqlite3_column_type(row, 1) == IntegerValue && Native.sqlite3_column_type(row, 2) == TextValue &&
+                    (!history || (Native.sqlite3_column_type(row, 3) == IntegerValue &&
+                                  Native.sqlite3_column_type(row, 4) == TextValue)), "旧日程记录类型不正确。");
+                string date = DateKey(Text(row, 0));
+                string raw = Text(row, 2);
+                Require(Text(row, 1) == Size(raw), "旧日程记录长度不正确。");
+                string items = ValidatedJson(raw);
+                total += Utf8.GetByteCount(items);
+                Require(items != "[]" && total <= (history ? ArchiveLimit : CalendarLimit),
+                    "旧日程含空白记录或超出容量上限。");
+                if (!history)
+                {
+                    target.Exec("INSERT INTO days (day,bytes,items) VALUES (?,?,?)", date, Size(items), items);
+                    return;
+                }
+                int count;
+                counts.TryGetValue(date, out count);
+                string seq = Text(row, 3);
+                long id;
+                Require(count < 20 && Int64.TryParse(seq, NumberStyles.None, Inv, out id) && id > 0,
+                    "旧日程修改记录超出上限或顺序无效。");
+                counts[date] = count + 1;
+                target.Exec("INSERT INTO changes (seq,day,at,bytes,items) VALUES (?,?,?,?,?)",
+                    seq, date, Stamp(Text(row, 4)), Size(items), items);
+            });
         }
 
         public string ReadAll()
@@ -161,7 +330,7 @@ namespace Shixi
                 // The rollback copy must include all writes completed before the replacement begins.
                 Transaction(delegate
                 {
-                    if (Scalar("SELECT 1 FROM days LIMIT 1") != null || Scalar("SELECT 1 FROM changes LIMIT 1") != null)
+                    if (HasRecords())
                     {
                         string folder = Path.Combine(directory, "backups");
                         Directory.CreateDirectory(folder);
@@ -452,6 +621,7 @@ namespace Shixi
         }
         private void Transaction(Action body)
         {
+            Require(!readOnly, "旧日程仅供读取，不能修改。");
             Exec("BEGIN IMMEDIATE");
             try { body(); Exec("COMMIT"); }
             catch
@@ -511,6 +681,7 @@ namespace Shixi
             {
                 if (db != IntPtr.Zero) Native.sqlite3_close_v2(db);
                 db = IntPtr.Zero;
+                if (sourceLock != null) { sourceLock.Dispose(); sourceLock = null; }
             }
             GC.SuppressFinalize(this);
         }
@@ -522,6 +693,8 @@ namespace Shixi
             [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
             internal static extern int sqlite3_open_v2(byte[] path, out IntPtr db, int flags, IntPtr vfs);
             [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+            internal static extern int sqlite3_db_readonly(IntPtr db, byte[] name);
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
             internal static extern int sqlite3_close_v2(IntPtr db);
             [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
             internal static extern int sqlite3_busy_timeout(IntPtr db, int ms);
@@ -531,6 +704,8 @@ namespace Shixi
             internal static extern int sqlite3_bind_text(IntPtr stmt, int index, byte[] text, int bytes, IntPtr lifetime);
             [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
             internal static extern int sqlite3_step(IntPtr stmt);
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+            internal static extern int sqlite3_column_type(IntPtr stmt, int column);
             [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
             internal static extern IntPtr sqlite3_column_text(IntPtr stmt, int column);
             [DefaultDllImportSearchPaths(DllImportSearchPath.System32), DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

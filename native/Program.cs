@@ -34,18 +34,29 @@ namespace Shixi {
 #if SMOKE
             return DesktopSmoke.Run();
 #else
+#if !PREVIEW
+            if (DataLocation.IsPackagedHost()) {
+                MessageBox.Show("当前启动方式可能让 Windows 把日程保存在另一个位置。为保护原有日程，时汐尚未打开。\n\n请退出托盘中的时汐，再从桌面或「开始」菜单打开。免安装版请从文件资源管理器打开。","时汐",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                return 1;
+            }
+#endif
             bool first;
             using(var gate=new Mutex(true,Instance,out first))
             using(var wake=new EventWaitHandle(false,EventResetMode.AutoReset,Instance+".Show")){
                 if(!first){wake.Set();return 0;}
                 try {
-                    Directory.CreateDirectory(Home);
-                    using(var db=new PlannerStore(Home))
+#if PREVIEW
+                    using(var db=new PlannerStore(Home)){
+#else
+                    using(var db=CalendarStartup.Open(Home,CalendarStartup.Confirm)){
+                        if(db==null)return 0;
+#endif
                     using(var window=new PlannerWindow(db)){
                         var watcher = ThreadPool.RegisterWaitForSingleObject(wake,delegate{
                             try{window.BeginInvoke(new Action(window.RestoreWindow));}catch(InvalidOperationException){}
                         },null,-1,false);
                         try{Application.Run(window);}finally{watcher.Unregister(null);}
+                    }
                     }
                     return 0;
                 } catch (Exception e) {

@@ -158,7 +158,7 @@ static DWORD AskAndPrepare(HINSTANCE instance, BOOL update, BOOL *desktop) {
         L"此电脑缺少 %s。点击「%s」后会从微软下载并安装所需组件，按微软许可条款使用。Windows 可能会要求授权或重启。\n\n"
         L"首次安装还会从 %s 下载约 %u MiB 的离线语音模型和应用文件。日程保存在本机。\n\n%s",
         names, buttons[0].pszButtonText, SX_HOST, (unsigned)SX_MIB,
-        update ? L"请在下一步确认更新选项。" : L"装好后自动打开。下次可从「开始」菜单打开。默认每天检查一次官网，只提示新版本，可在「软件更新」中关闭。")))
+        update ? L"请在下一步确认更新选项。" : L"装好后可从「开始」菜单打开时汐。默认每天检查一次官网，只提示新版本，可在「软件更新」中关闭。")))
         return ERROR_INVALID_PARAMETER;
     cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!cancel) return ERROR_NOT_ENOUGH_MEMORY;

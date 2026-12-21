@@ -307,11 +307,176 @@ namespace Shixi
             }
         }
 
+        // Only synthetic stores in this test's private directory are modified.
+        private static void FixtureSql(string directory, string sql)
+        {
+            using (var store = new PlannerStore(directory))
+                typeof(PlannerStore).GetMethod("Exec", System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.NonPublic).Invoke(store, new object[] { sql, new string[0] });
+        }
+
+        private static void ExerciseOpenCurrent(string folder)
+        {
+            string path = Path.Combine(folder, "planner.sqlite3");
+            string original = Items(Item("保留", 800, 10, 1));
+            string updated = Items(Item("更新", 810, 20, 1));
+            Reject(delegate { PlannerStore.OpenCurrent(folder).Dispose(); }, "Recreated missing directory.");
+            Assert(!Directory.Exists(folder), "Missing directory was created.");
+            using (var created = new PlannerStore(folder)) created.SaveDay(Date, original);
+            byte[] clean = File.ReadAllBytes(path);
+            File.Delete(path);
+            Reject(delegate { PlannerStore.OpenCurrent(folder).Dispose(); }, "Recreated vanished database.");
+            Assert(!File.Exists(path), "Vanished database replaced with empty file.");
+            foreach (byte[] invalid in new[] { new byte[0], Encoding.ASCII.GetBytes("not a database") })
+            {
+                File.WriteAllBytes(path, invalid);
+                Reject(delegate { PlannerStore.OpenCurrent(folder).Dispose(); }, "Initialized empty or unknown file.");
+                Assert(Convert.ToBase64String(invalid) == Convert.ToBase64String(File.ReadAllBytes(path)),
+                    "Invalid current file changed.");
+            }
+            foreach (string sql in new[] { "PRAGMA user_version=0", "PRAGMA user_version=2", "DROP TABLE changes" })
+            {
+                File.WriteAllBytes(path, clean);
+                FixtureSql(folder, sql);
+                string before = Convert.ToBase64String(File.ReadAllBytes(path));
+                Reject(delegate { PlannerStore.OpenCurrent(folder).Dispose(); }, "Accepted unversioned or incompatible database.");
+                Assert(Convert.ToBase64String(File.ReadAllBytes(path)) == before, "Incompatible schema rewritten.");
+            }
+            File.WriteAllBytes(path, clean);
+            File.WriteAllBytes(path + "-journal", new byte[0]);
+            using (var current = PlannerStore.OpenCurrent(folder))
+            {
+                Assert(current.ReadAll().Contains("保留"), "Lost data with a leftover journal.");
+                current.SaveDay(Date, updated);
+            }
+            using (var current = PlannerStore.OpenCurrent(folder))
+                Assert(current.ReadAll().Contains("更新") && current.History(Date).Contains("保留"),
+                    "Existing database did not reopen read-write.");
+        }
+
+        private static void ExerciseReadOnlyCopy(string folder)
+        {
+            const string next = "2026-12-22";
+            string old = Path.Combine(folder, "旧数据");
+            string path = Path.Combine(old, "planner.sqlite3");
+            string backup = Path.Combine(folder, "legacy.json");
+            string first = Items(Item("私人日程", 900, 45, 1));
+            string second = Items(WithSubtasks(Item("第二版", null, 40, 1), Items(Child(1, "准备", true))));
+            string destination = Path.Combine(folder, "destination");
+            Reject(delegate { PlannerStore.OpenReadOnly(old).Dispose(); }, "Created missing source folder.");
+            Assert(!Directory.Exists(old), "Read-only source directory was created.");
+            Directory.CreateDirectory(old);
+            Reject(delegate { PlannerStore.OpenReadOnly(old).Dispose(); }, "Created missing source file.");
+            Assert(!File.Exists(path), "Read-only source file was created.");
+            using (var live = new PlannerStore(old))
+            {
+                Assert(!live.HasRecords(), "Fresh source has data.");
+                live.SaveDay(Date, first);
+                live.SavePair(Date, second, next, first);
+                live.SavePair(Date, first, next, "[]");
+                live.Export(backup);
+                Reject(delegate { PlannerStore.OpenReadOnly(old).Dispose(); }, "Accepted a live writer.");
+            }
+            FixtureSql(old, "UPDATE changes SET at='2025-03-02 01:02:03' WHERE seq=1");
+            string before = Convert.ToBase64String(File.ReadAllBytes(path));
+            DateTime modified = File.GetLastWriteTimeUtc(path);
+            foreach (string suffix in new[] { "-journal", "-wal", "-shm" })
+            {
+                File.WriteAllText(path + suffix, "busy");
+                Reject(delegate { PlannerStore.OpenReadOnly(old).Dispose(); }, "Accepted journal " + suffix);
+                Assert(File.ReadAllText(path + suffix) == "busy", "Changed a sidecar.");
+                File.Delete(path + suffix);
+            }
+
+            string calendar, history, deleted;
+            using (var source = PlannerStore.OpenReadOnly(old))
+            using (var target = new PlannerStore(destination))
+            {
+                Assert(source.HasRecords() && !target.HasRecords(), "Record detection.");
+                Reject(delegate { File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite).Dispose(); },
+                    "Source file was not pinned against writers.");
+                calendar = source.ReadAll(); history = source.History(Date); deleted = source.History(next);
+                Assert(history.Contains("2025-03-02 01:02:03") && history.Contains("subtasks") && deleted != "[]",
+                    "Fixture lacks expected history.");
+                Reject(delegate { source.SaveDay(Date, second); }, "Source day changed.");
+                Reject(delegate { source.SavePair(Date, second, next, first); }, "Source pair changed.");
+                Reject(delegate { source.Import(backup); }, "Source import allowed.");
+                Reject(delegate { source.Export(Path.Combine(old, "not-created.json")); }, "Source export allowed.");
+                Reject(delegate { source.CopyIntoEmpty(source); }, "Read-only destination accepted.");
+                Reject(delegate { target.CopyIntoEmpty(target); }, "Read-write source accepted.");
+                Reject(delegate { target.CopyIntoEmpty(null); }, "Null source accepted.");
+                target.CopyIntoEmpty(source);
+                Assert(target.ReadAll() == calendar && target.History(Date) == history && target.History(next) == deleted,
+                    "Copy lost dates, revision ordering, times or subtasks.");
+                Reject(delegate { target.CopyIntoEmpty(source); }, "Replaced target after first copy.");
+                target.SaveDay(Date, second);
+                Assert(source.ReadAll() == calendar && source.History(Date) == history, "Linked target writes to source.");
+                using (var historyOnly = new PlannerStore(Path.Combine(folder, "history")))
+                {
+                    Assert(!historyOnly.HasRecords(), "Unexpected target data.");
+                    using (var other = new PlannerStore(Path.Combine(folder, "history")))
+                    {
+                        other.SaveDay(Date, first);
+                        other.SaveDay(Date, "[]");
+                    }
+                    string existing = historyOnly.History(Date);
+                    Assert(historyOnly.HasRecords() && historyOnly.ReadAll() == "{}", "Missed history-only target.");
+                    Reject(delegate { historyOnly.CopyIntoEmpty(source); }, "Overwrote history-only target.");
+                    Assert(historyOnly.ReadAll() == "{}" && historyOnly.History(Date) == existing, "Existing history changed.");
+                }
+            }
+            Assert(Convert.ToBase64String(File.ReadAllBytes(path)) == before && File.GetLastWriteTimeUtc(path) == modified &&
+                Directory.GetFileSystemEntries(old).Length == 1, "Source file or directory changed.");
+            using (var prior = PlannerStore.OpenReadOnly(Path.Combine(folder, "history")))
+            using (var target = new PlannerStore(Path.Combine(folder, "history-copy")))
+            {
+                target.CopyIntoEmpty(prior);
+                Assert(target.ReadAll() == "{}" && target.HasRecords() && target.History(Date) == prior.History(Date),
+                    "Deleted days not copied.");
+            }
+
+            // A bad late revision must roll back even the already copied current days.
+            FixtureSql(old, "UPDATE changes SET at='invalid' WHERE seq=(SELECT max(seq) FROM changes)");
+            using (var broken = PlannerStore.OpenReadOnly(old))
+            using (var target = new PlannerStore(Path.Combine(folder, "rollback")))
+            {
+                Reject(delegate { target.CopyIntoEmpty(broken); }, "Copied malformed history.");
+                Assert(!target.HasRecords(), "Partial copy survived failed validation.");
+                target.SaveDay(Date, second);
+                Assert(target.HasRecords(), "Destination transaction left locked.");
+            }
+            foreach (string sql in new[] { "UPDATE days SET bytes=1", "UPDATE days SET items=CAST(items AS BLOB)",
+                "UPDATE days SET items='[]',bytes=2", "UPDATE changes SET day='2000-02-30'" })
+            {
+                File.WriteAllBytes(path, Convert.FromBase64String(before));
+                FixtureSql(old, sql);
+                using (var broken = PlannerStore.OpenReadOnly(old))
+                using (var target = new PlannerStore(Path.Combine(folder, "invalid-target")))
+                {
+                    Reject(delegate { target.CopyIntoEmpty(broken); }, "Accepted invalid row.");
+                    Assert(!target.HasRecords(), "Malformed row left partial records.");
+                }
+            }
+            File.WriteAllBytes(path, Convert.FromBase64String(before));
+            FixtureSql(old, "PRAGMA user_version=2");
+            Reject(delegate { PlannerStore.OpenReadOnly(old).Dispose(); }, "Accepted future schema.");
+            File.WriteAllBytes(path, Convert.FromBase64String(before));
+            FixtureSql(old, "ALTER TABLE days ADD COLUMN unexpected TEXT");
+            Reject(delegate { PlannerStore.OpenReadOnly(old).Dispose(); }, "Accepted modified schema.");
+            byte[] bytes = Convert.FromBase64String(before);
+            bytes[18] = bytes[19] = 2;
+            File.WriteAllBytes(path, bytes);
+            Reject(delegate { PlannerStore.OpenReadOnly(old).Dispose(); }, "Accepted a WAL header.");
+            Assert(Directory.GetFileSystemEntries(old).Length == 1, "Source side file created.");
+        }
+
         public static int Main()
         {
             string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "storage-check-本地-" + Guid.NewGuid().ToString("N"));
             try
             {
+                ExerciseOpenCurrent(Path.Combine(dir, "current"));
+                ExerciseReadOnlyCopy(Path.Combine(dir, "readonly"));
                 Exercise(dir);
                 ExerciseSubtasks(Path.Combine(dir, "subtasks"));
                 ExerciseConcurrentSubtasks(Path.Combine(dir, "concurrent"));

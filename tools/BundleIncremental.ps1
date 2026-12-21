@@ -62,7 +62,7 @@ function New-ShixiIncremental {
     } finally { $archive.Dispose() }
     Move-Item -LiteralPath ($small+'.new') -Destination $small -Force
     $common = $shared + $launchers + @('/r:System.IO.Compression.dll',"/resource:$small,package.zip",
-        '/resource:build\reuse.json,reuse.json','native\WindowChrome.cs','native\Updates.cs','installer\Setup.cs',
+        '/resource:build\reuse.json,reuse.json','native\DataLocation.cs','native\WindowChrome.cs','native\Updates.cs','installer\Setup.cs',
         'installer\ComponentPlan.cs','installer\RepairSource.cs')
     $mini = if ($publishable) { "dist\ShixiUpdate-$version.exe" } else { 'build\IncrementalPreview.exe' }
     $define = if ($publishable) { '/define:INCREMENTAL' } else { '/define:INCREMENTAL;PREVIEW' }

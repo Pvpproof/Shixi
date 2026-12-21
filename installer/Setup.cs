@@ -67,6 +67,20 @@ namespace Shixi.Setup {
 #endif
 
 #if !REMOVE_ONLY
+        // Setup may finish in a host whose child processes see a different
+        // AppData directory. Never start a second calendar there.
+        static void FinishInstall(bool manualLaunch,string shortcutNotice,Action<string> inform,Action launch){
+            if(manualLaunch){
+                inform((shortcutNotice??"时汐已安装。")+
+                    "\n\n为避免打开另一份日程，本次未自动启动。"+
+                    "\n如果右下角托盘里还有时汐，请右击图标，选择「退出」。"+
+                    "\n然后按 Windows 键，在开始菜单中搜索并打开「时汐」。");
+                return;
+            }
+            if(shortcutNotice!=null)inform(shortcutNotice);
+            launch();
+        }
+
         static Stream OpenIcon(){
             var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(LauncherLinks.IconName);
             if(stream==null)throw new InvalidDataException("安装图标缺失，请重新下载安装包。");
@@ -302,7 +316,7 @@ namespace Shixi.Setup {
             return finished.Task;
         }
 
-        static bool ShowInstall(InstallOffer offer){
+        static bool ShowInstall(InstallOffer offer,bool manualLaunch){
             bool update=offer.Update;
             bool reopen=offer.AlreadyInstalled;
             string action=reopen?"修复":update?"更新":"安装";
@@ -330,7 +344,8 @@ namespace Shixi.Setup {
                 var image=new PictureBox{Left=margin,Top=24,Width=52,Height=52,Image=bitmap,SizeMode=PictureBoxSizeMode.Zoom};
                 var heading=new Label{Left=92,Top=20,Width=345,Height=34,Font=title,Text="时汐"};
                 var version=new Label{Left=94,Top=55,Width=350,Height=22,ForeColor=muted,Font=meta,Text=BuildVersion.ToString(3)+"    ·    Windows x64"};
-                var detail=new Label{Left=margin,Top=96,Width=body,Height=26,Text=reopen?"这台电脑已安装当前版本。直接打开就可以了。":offer.Detail};
+                var detail=new Label{Left=margin,Top=96,Width=body,Height=26,Text=!reopen?offer.Detail:
+                    manualLaunch?"已安装当前版本。请从 Windows 开始菜单打开「时汐」。":"这台电脑已安装当前版本。直接打开就可以了。"};
                 int next=detail.Bottom;
                 if(offer.Source!=null){
                     var source=new Label{Left=margin,Top=next,Width=body,ForeColor=muted,Font=meta,
@@ -340,7 +355,9 @@ namespace Shixi.Setup {
                     next=source.Bottom;
                 }
                 var scope=new Label{Left=margin,Top=next,Width=body,Height=23,Font=meta,ForeColor=muted,
-                    Text=reopen?"如果打不开或缺少文件，请选「修复安装」。":update?"保留日程与设置。完成后自动打开时汐。":"安装好就会自动打开。下次也能从开始菜单找到「时汐」。"};
+                    Text=reopen?"如果打不开或缺少文件，请选「修复安装」。":
+                        manualLaunch?"完成后，请从 Windows 开始菜单打开「时汐」。":
+                        update?"保留日程与设置。完成后自动打开时汐。":"安装好就会自动打开。下次也能从开始菜单找到「时汐」。"};
                 var daily=new Label{Left=margin,Top=scope.Bottom,Width=body,Height=23,Font=meta,ForeColor=muted,
                     Text="默认每天检查一次官网，只提示新版本。可在「软件更新」中关闭。",Visible=!reopen};
                 var shortcut=new CheckBox{Left=margin,Top=daily.Bottom+6,Width=body,Height=27,
@@ -352,7 +369,8 @@ namespace Shixi.Setup {
                     AccessibleRole=AccessibleRole.ProgressBar,AccessibleName=action+"进度",BackColor=contrast?SystemColors.Control:Color.FromArgb(232,236,245)};
                 var filled=new Panel{Left=0,Top=0,Width=0,Height=5,BackColor=accent};
                 track.Controls.Add(filled);
-                var go=new Button{Left=width-margin-128,Top=track.Bottom+17,Width=128,Height=38,Text=reopen?"打开时汐":action+"并打开",BackColor=accent,
+                var go=new Button{Left=width-margin-128,Top=track.Bottom+17,Width=128,Height=38,BackColor=accent,
+                    Text=manualLaunch?(reopen?"如何打开":action+"时汐"):(reopen?"打开时汐":action+"并打开"),
                     ForeColor=contrast?SystemColors.HighlightText:Color.White,FlatStyle=FlatStyle.Flat,TabIndex=0};
                 var cancel=new Button{Left=go.Left-96,Top=go.Top,Width=84,Height=38,Text="取消",FlatStyle=FlatStyle.Flat,TabIndex=1,DialogResult=DialogResult.Cancel};
                 var repair=new Button{Left=margin,Top=go.Top,Width=107,Height=38,Text="修复安装",Visible=reopen,
@@ -360,7 +378,7 @@ namespace Shixi.Setup {
                 repair.FlatAppearance.BorderSize=0;
                 repair.Click+=delegate{
                     reopen=false;repair.Visible=false;
-                    form.Text="修复时汐";go.Text="修复并打开";
+                    form.Text="修复时汐";go.Text=manualLaunch?"修复时汐":"修复并打开";
                     detail.Text=offer.Detail;scope.Text="修复应用文件，保留你的日程与设置。";
                     daily.Visible=shortcut.Visible=true;
                     go.Focus();
@@ -482,6 +500,22 @@ namespace Shixi.Setup {
 
 #if INSTALL_TEST
         static void Require(bool ok,string reason){if(!ok)throw new Exception(reason);}
+        static void CheckLaunchPolicy(){
+            int launches=0;
+            var messages=new List<string>();
+            Action launch=()=>launches++;
+            FinishInstall(false,null,messages.Add,launch);
+            Require(launches==1&&messages.Count==0,"Normal setup did not launch once.");
+            FinishInstall(false,"notice",messages.Add,launch);
+            Require(launches==2&&messages.Single()=="notice","Normal shortcut notice changed.");
+            foreach(string notice in new string[]{null,"notice"}){
+                messages.Clear();
+                FinishInstall(true,notice,messages.Add,launch);
+                Require(launches==2&&messages.Count==1&&messages[0].Contains("退出")&&
+                    messages[0].Contains("开始菜单")&&(notice==null||messages[0].Contains(notice)),
+                    "Isolated setup must show the manual launch instructions without starting the app.");
+            }
+        }
 #if !INCREMENTAL
         static void CheckInstalled(){
             using(var icon=OpenIcon())
@@ -557,7 +591,7 @@ namespace Shixi.Setup {
 
         [STAThread] static int Main(string[] args){
 #if INSTALL_TEST
-            try{return Exercise(args);}
+            try{CheckLaunchPolicy();return Exercise(args);}
             catch(Exception test){Console.Error.WriteLine(test.GetType().Name+"  "+test.Message);return 1;}
 #else
             Application.EnableVisualStyles();
@@ -586,9 +620,12 @@ namespace Shixi.Setup {
                         Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/#download");
                     return 1;
                 }
-                if(ShowInstall(offer)){
-                    if(offer.ShortcutNotice!=null)Ask(offer.ShortcutNotice);
-                    try{Process.Start(new ProcessStartInfo(MainFile){UseShellExecute=false,WorkingDirectory=Root});}
+                bool manualLaunch=Shixi.DataLocation.IsPackagedHost();
+                if(ShowInstall(offer,manualLaunch)){
+                    try{
+                        FinishInstall(manualLaunch,offer.ShortcutNotice,message=>Ask(message),
+                            ()=>Process.Start(new ProcessStartInfo(MainFile){UseShellExecute=false,WorkingDirectory=Root}));
+                    }
                     catch(Exception ex){
                         if(!(ex is IOException||ex is UnauthorizedAccessException||ex is System.ComponentModel.Win32Exception))throw;
                         Ask("没能打开时汐。请重新打开这份安装包，选择「修复安装」。修复不会清除你的日程。");

@@ -114,6 +114,8 @@ Write-Host "Shixi $version x64 compiled."
 if ($Test) {
     Invoke-ShixiCompiler /target:exe /r:System.Web.Extensions.dll /out:build\StoreTests.exe native\PlannerStore.cs tests\StoreTests.cs
     Invoke-ShixiTest 'build\StoreTests.exe'
+    Invoke-ShixiCompiler /target:exe /main:LocationTests /out:build\LocationTests.exe @app tests\LocationTests.cs
+    Invoke-ShixiTest 'build\LocationTests.exe'
     Invoke-ShixiCompiler /target:exe /main:PreferencesTests /out:build\PreferencesTests.exe @app tests\PreferencesTests.cs
     Invoke-ShixiTest 'build\PreferencesTests.exe'
     Invoke-ShixiCompiler /target:exe /r:System.Web.Extensions.dll /out:build\UpdateTests.exe native\Updates.cs tests\UpdateTests.cs
@@ -145,7 +147,7 @@ if (-not $AppOnly) {
     Copy-Item -LiteralPath docs\VoiceNotices.txt -Destination $payload -Force
     # The uninstaller has a native icon but never renders the managed setup dialog.
     $removeArgs = @($shared | Where-Object { $_ -ne '/resource:build\Shixi.ico,Shixi.Prism.ico' })
-    Invoke-ShixiCompiler /target:winexe /define:REMOVE_ONLY /r:System.IO.Compression.dll /out:build\app\Shixi.Remove.exe @removeArgs @launchers native\WindowChrome.cs installer\Setup.cs
+    Invoke-ShixiCompiler /target:winexe /define:REMOVE_ONLY /r:System.IO.Compression.dll /out:build\app\Shixi.Remove.exe @removeArgs @launchers native\DataLocation.cs native\WindowChrome.cs installer\Setup.cs
     $wanted = @('Shixi.exe','Shixi.exe.config','WebView2Loader.dll','LICENSE.txt')+$dlls+$voiceFiles+@('VoiceNotices.txt','Shixi.Remove.exe')
     $package = [IO.Compression.ZipFile]::Open($appZip+'.new',[IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -154,9 +156,9 @@ if (-not $AppOnly) {
         }
     } finally { $package.Dispose() }
     Move-Item -LiteralPath ($appZip+'.new') -Destination $appZip -Force
-    Invoke-ShixiCompiler /target:winexe '/r:System.IO.Compression.dll' "/resource:$appZip,package.zip" "/out:dist\ShixiSetup-$version.exe" @shared @launchers native\WindowChrome.cs installer\Setup.cs
+    Invoke-ShixiCompiler /target:winexe '/r:System.IO.Compression.dll' "/resource:$appZip,package.zip" "/out:dist\ShixiSetup-$version.exe" @shared @launchers native\DataLocation.cs native\WindowChrome.cs installer\Setup.cs
     if ($Test) {
-        Invoke-ShixiCompiler /define:INSTALL_TEST /target:exe /r:System.IO.Compression.dll "/resource:$appZip,package.zip" /out:build\InstallTests.exe @shared @launchers native\WindowChrome.cs installer\Setup.cs
+        Invoke-ShixiCompiler /define:INSTALL_TEST /target:exe /r:System.IO.Compression.dll "/resource:$appZip,package.zip" /out:build\InstallTests.exe @shared @launchers native\DataLocation.cs native\WindowChrome.cs installer\Setup.cs
         Invoke-ShixiTest 'build\InstallTests.exe'
     }
     Write-Host "Installer and ZIP created under dist."
