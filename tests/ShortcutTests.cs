@@ -122,9 +122,12 @@ namespace Shixi.Setup {
             try{
                 dynamic link=shell.CreateShortcut(path);
                 try{
-                    Require(String.Equals((string)link.TargetPath,target,StringComparison.OrdinalIgnoreCase)&&
-                        String.Equals((string)link.WorkingDirectory,Path.GetDirectoryName(target),StringComparison.OrdinalIgnoreCase)&&
-                        String.IsNullOrEmpty((string)link.Arguments),"Unexpected desktop target or working directory.");
+                    string actual=(string)link.TargetPath;
+                    Require(!String.IsNullOrEmpty(actual),"Shell returned an empty target. ANSI code page "+System.Text.Encoding.Default.CodePage);
+                    Require(String.Equals(actual,target,StringComparison.OrdinalIgnoreCase),"Unexpected desktop target.");
+                    Require(String.Equals((string)link.WorkingDirectory,Path.GetDirectoryName(target),StringComparison.OrdinalIgnoreCase),
+                        "Unexpected desktop working directory.");
+                    Require(String.IsNullOrEmpty((string)link.Arguments),"New desktop shortcut has arguments.");
                     string icon=(string)link.IconLocation;
                     int comma=icon.LastIndexOf(',');
                     Require(comma>0&&String.Equals(icon.Substring(0,comma),target,StringComparison.OrdinalIgnoreCase)&&
@@ -139,8 +142,13 @@ namespace Shixi.Setup {
             string target=Path.Combine(folder,"Shixi.exe"),current=Path.Combine(folder,"时汐.lnk");
             string legacy=Path.Combine(folder,"时隙.lnk"),alternate=Path.Combine(folder,"时汐 (Shixi).lnk");
             var links=LauncherLinks.Shell(folder,target,"桌面");
-            Require(!links.HasShortcut&&links.Install(delegate{})=="时汐"&&links.HasShortcut,"Desktop install.");
+            Require(!links.HasShortcut,"Fresh desktop fixture already has an owned link.");
+            string created=links.Install(delegate{});
+            Require(created=="时汐","A fresh desktop unexpectedly needed the alternate name.");
+            Require(File.Exists(current),"Desktop shortcut was not saved under the Chinese filename.");
+            // A shell link can pass staging and still fail to reopen under its final name.
             InspectLink(current,target);
+            Require(links.HasShortcut,"Could not recognize the saved desktop shortcut.");
             string first=Snapshot(current);
             Require(links.Install(delegate{})=="时汐"&&Directory.GetFiles(folder,"*.lnk").Length==1&&
                 Snapshot(current)==first,"Recreated a desktop link.");
